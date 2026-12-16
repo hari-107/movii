@@ -1,0 +1,489 @@
+{
+ "filterRoute": "/upcoming-movies-bengaluru",
+ "header": {
+  "title": "Upcoming Movies in Bengaluru",
+  "subtitle": null
+ },
+ "listings": [
+  {
+   "id": "NOW_SHOWING_WEB",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "5930461786190449814",
+   "itemsPerRow": 1,
+   "horizontalSpacing": 32,
+   "verticalSpacing": 8,
+   "matchMaxCardHeight": true,
+   "showIndicators": false,
+   "childWidgets": [],
+   "cards": [
+    {
+     "id": "2b13f489-1b8a-458f-99de-0eceb24f8180",
+     "type": "vertical",
+     "styleId": "-6486024144083659972",
+     "ctaUrl": "https://in.bookmyshow.com/explore/movies-bengaluru?referrerBase=movies",
+     "text": [],
+     "tags": [],
+     "buttons": [],
+     "cardDivisions": [],
+     "analytics": {
+      "title": "Now Showing",
+      "language": "",
+      "genre": "",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  },
+  {
+   "id": "listing-desktop-1",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "widget-listings-events",
+   "alignItems": "left",
+   "itemsPerRow": 4,
+   "horizontalSpacing": 32,
+   "verticalSpacing": 32,
+   "matchMaxCardHeight": false,
+   "cards": [
+    {
+     "id": "EG00529679",
+     "type": "vertical",
+     "styleId": "listings-event-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/the-maze/ET00526656",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "The Maze"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Drama/Psychological"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-sa-text-01",
+       "components": [
+        {
+         "type": "image"
+        },
+        {
+         "type": "text",
+         "text": " 20.1K+ Likes"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "The Maze",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526656",
+      "event_group": "EG00529679",
+      "title": "The Maze",
+      "language": "telugu",
+      "genre": "drama|psychological",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00526524",
+     "type": "vertical",
+     "styleId": "listings-event-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/love-bite/ET00526464",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Love Bite"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Comedy/Fantasy/Horror"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-sa-text-01",
+       "components": [
+        {
+         "type": "image"
+        },
+        {
+         "type": "text",
+         "text": " 14.8K+ Likes"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Love Bite",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526464",
+      "event_group": "EG00526524",
+      "title": "Love Bite",
+      "language": "tamil",
+      "genre": "comedy|fantasy|horror",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00438443",
+     "type": "vertical",
+     "styleId": "listings-event-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/ravenn/ET00440473",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Ravenn"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Crime/Horror/Mystery/Thriller"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-sa-text-01",
+       "components": [
+        {
+         "type": "image"
+        },
+        {
+         "type": "text",
+         "text": " 5.4K+ Likes"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Ravenn",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00440473",
+      "event_group": "EG00438443",
+      "title": "Ravenn",
+      "language": "kannada",
+      "genre": "crime|horror|mystery|thriller",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00524432",
+     "type": "vertical",
+     "styleId": "listings-event-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/606/ET00526297",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "606"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Fantasy/Mystery/Thriller"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-sa-text-01",
+       "components": [
+        {
+         "type": "image"
+        },
+        {
+         "type": "text",
+         "text": " 3.2K+ Likes"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "606",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526297",
+      "event_group": "EG00524432",
+      "title": "606",
+      "language": "tamil",
+      "genre": "fantasy|mystery|thriller",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  },
+  {
+   "id": "listing-desktop-2",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "widget-listings-events",
+   "alignItems": "left",
+   "itemsPerRow": 4,
+   "horizontalSpacing": 32,
+   "verticalSpacing": 32,
+   "matchMaxCardHeight": false,
+   "cards": [
+    {
+     "id": "EG00529934",
+     "type": "vertical",
+     "styleId": "listings-event-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/tholi-prema-katha/ET00526670",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Tholi Prema Katha"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Drama/Family/Musical/Romantic"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-sa-text-01",
+       "components": [
+        {
+         "type": "image"
+        },
+        {
+         "type": "text",
+         "text": " 2.9K+ Likes"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Tholi Prema Katha",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526670",
+      "event_group": "EG00529934",
+      "title": "Tholi Prema Katha",
+      "language": "telugu",
+      "genre": "drama|family|musical|romantic",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00527273",
+     "type": "vertical",
+     "styleId": "listings-event-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/ruby/ET00526502",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Ruby"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Crime/Mystery/Thriller"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-sa-text-01",
+       "components": [
+        {
+         "type": "image"
+        },
+        {
+         "type": "text",
+         "text": " 2.3K+ Likes"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Ruby",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526502",
+      "event_group": "EG00527273",
+      "title": "Ruby",
+      "language": "malayalam",
+      "genre": "crime|mystery|thriller",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00526052",
+     "type": "vertical",
+     "styleId": "listings-event-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/abeer/ET00526421",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Abeer"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Drama"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-sa-text-01",
+       "components": [
+        {
+         "type": "image"
+        },
+        {
+         "type": "text",
+         "text": " 2.3K+ Likes"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Abeer",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526421",
+      "event_group": "EG00526052",
+      "title": "Abeer",
+      "language": "marathi",
+      "genre": "drama",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00527278",
+     "type": "vertical",
+     "styleId": "listings-event-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/yadhbhavam-thadhbhavati/ET00526503",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Yadhbhavam Thadhbhavati"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Action/Comedy/Suspense/Thriller"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-sa-text-01",
+       "components": [
+        {
+         "type": "image"
+        },
+        {
+         "type": "text",
+         "text": " 1.2K+ Likes"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Yadhbhavam Thadhbhavati",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526503",
+      "event_group": "EG00527278",
+      "title": "Yadhbhavam Thadhbhavati",
+      "language": "telugu",
+      "genre": "action|comedy|suspense|thriller",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  }
+ ]
+}

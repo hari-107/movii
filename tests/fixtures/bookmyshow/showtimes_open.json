@@ -1,0 +1,395 @@
+{
+ "data": {
+  "header": {
+   "title": {
+    "text": "Avengers: Doomsday"
+   }
+  },
+  "additionalData": {
+   "dateCode": "20261217",
+   "eventCode": "ET00439706",
+   "defaultSortId": "relevance",
+   "sortingEnabled": true,
+   "showPriceWithoutDecimal": true,
+   "isV5MultiEvent": true
+  },
+  "topStickyWidgets": [
+   {
+    "type": "horizontal-block-list",
+    "data": [
+     {
+      "type": "vertical-text-list",
+      "id": "20261217",
+      "styleId": "date-selected",
+      "data": [
+       {
+        "text": "THU",
+        "styleId": "weekday-title-selected"
+       },
+       {
+        "text": "17",
+        "styleId": "date-title-selected"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle-selected"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261217"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261218",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "FRI",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "18",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261218"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261219",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "SAT",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "19",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261219"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261220",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "SUN",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "20",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261220"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261221",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "MON",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "21",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261221"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261222",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "TUE",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "22",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261222"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261223",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "WED",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "23",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261223"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261224",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "THU",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "24",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261224"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "showtimeWidgets": [
+   {
+    "type": "adtech",
+    "data": [
+     {
+      "id": "AD_MOVIE_SHOWTIMES_CARD"
+     }
+    ]
+   },
+   {
+    "type": "groupList",
+    "data": [
+     {
+      "type": "venueGroup",
+      "id": "Venue_GROUP_1",
+      "data": [
+       {
+        "type": "venue-card",
+        "id": "PVOO",
+        "additionalData": {
+         "venueCode": "PVOO",
+         "venueName": "PVR: Orion Mall, Dr Rajkumar Road"
+        },
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00439706"
+          },
+          "showtimes": [
+           {
+            "title": "06:31 AM",
+            "screenAttr": "GOLD",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "06:31 AM",
+             "showDateTime": "202612170631"
+            }
+           },
+           {
+            "title": "08:15 AM",
+            "screenAttr": "ATMOS",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "08:15 AM",
+             "showDateTime": "202612170815"
+            }
+           },
+           {
+            "title": "08:15 AM",
+            "screenAttr": null,
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "08:15 AM",
+             "showDateTime": "202612170815"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "venue-card",
+        "id": "IMMO",
+        "additionalData": {
+         "venueCode": "IMMO",
+         "venueName": "INOX: Megaplex Mall of Asia Bangalore"
+        },
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00439706"
+          },
+          "showtimes": [
+           {
+            "title": "06:30 AM",
+            "screenAttr": "LASER ATMOS",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "06:30 AM",
+             "showDateTime": "202612170630"
+            }
+           },
+           {
+            "title": "06:30 AM",
+            "screenAttr": "INSIGNIA",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "06:30 AM",
+             "showDateTime": "202612170630"
+            }
+           },
+           {
+            "title": "08:45 AM",
+            "screenAttr": "LASER",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "08:45 AM",
+             "showDateTime": "202612170845"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "venue-card",
+        "id": "CFBS",
+        "additionalData": {
+         "venueCode": "CFBS",
+         "venueName": "Cinepolis: Nexus Shantiniketan, Bengaluru"
+        },
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00439706"
+          },
+          "showtimes": [
+           {
+            "title": "06:30 AM",
+            "screenAttr": "DOLBY 7.1",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "06:30 AM",
+             "showDateTime": "202612170630"
+            }
+           },
+           {
+            "title": "06:30 AM",
+            "screenAttr": "DOLBY 7.1",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "06:30 AM",
+             "showDateTime": "202612170630"
+            }
+           },
+           {
+            "title": "07:25 AM",
+            "screenAttr": "DOLBY 7.1",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261217",
+             "showTime": "07:25 AM",
+             "showDateTime": "202612170725"
+            }
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "info",
+    "data": [
+     {
+      "id": null
+     }
+    ]
+   }
+  ]
+ },
+ "metadata": {}
+}

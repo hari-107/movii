@@ -1,0 +1,465 @@
+{
+ "filterRoute": "/movies-bengaluru",
+ "header": {
+  "title": "Movies in Bengaluru",
+  "subtitle": null
+ },
+ "listings": [
+  {
+   "id": "COMING_SOON_WEB",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "5930461786190449814",
+   "itemsPerRow": 1,
+   "horizontalSpacing": 32,
+   "verticalSpacing": 8,
+   "matchMaxCardHeight": true,
+   "showIndicators": false,
+   "childWidgets": [],
+   "cards": [
+    {
+     "id": "9b1488c8-4c8d-481e-93d4-5f9233b1cf40",
+     "type": "vertical",
+     "styleId": "-6486024144083659972",
+     "ctaUrl": "https://in.bookmyshow.com/explore/upcoming-movies-bengaluru?referrerBase=movies",
+     "text": [],
+     "tags": [],
+     "buttons": [],
+     "cardDivisions": [],
+     "analytics": {
+      "title": "Coming Soon",
+      "language": "",
+      "genre": "",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  },
+  {
+   "id": "listing-desktop-1",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "widget-listings-movies",
+   "alignItems": "left",
+   "itemsPerRow": 4,
+   "horizontalSpacing": 32,
+   "verticalSpacing": 32,
+   "matchMaxCardHeight": false,
+   "cards": [
+    {
+     "id": "EG00437704",
+     "type": "vertical",
+     "styleId": "listings-movie-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/avengers-doomsday/ET00439706",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Avengers: Doomsday"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "UA13+"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "English, Hindi, Tamil, Telugu"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Avengers: Doomsday",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00439706",
+      "event_group": "EG00437704",
+      "title": "Avengers: Doomsday",
+      "language": "english",
+      "genre": "action|adventure|fantasy|sci-fi",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00489079",
+     "type": "vertical",
+     "styleId": "listings-movie-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/dune-part-three/ET00491771",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Dune: Part Three"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "UA16+"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "English, Hindi"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Dune: Part Three",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00491771",
+      "event_group": "EG00489079",
+      "title": "Dune: Part Three",
+      "language": "english",
+      "genre": "action|adventure|drama|sci-fi",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00523030",
+     "type": "vertical",
+     "styleId": "listings-movie-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/mr-mrs-grey/ET00525360",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Mr & Mrs Grey"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "A"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Hindi, Tamil, Telugu"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Mr & Mrs Grey",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00525360",
+      "event_group": "EG00523030",
+      "title": "Mr & Mrs Grey",
+      "language": "hindi",
+      "genre": "mystery|psychological|romantic|thriller",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00519260",
+     "type": "vertical",
+     "styleId": "listings-movie-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/ganesh-dust-to-stardust/ET00521927",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Ganesh: Dust to Stardust"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "U"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Hindi"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Ganesh: Dust to Stardust",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00521927",
+      "event_group": "EG00519260",
+      "title": "Ganesh: Dust to Stardust",
+      "language": "hindi",
+      "genre": "biography|drama|musical",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  },
+  {
+   "id": "listing-desktop-2",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "widget-listings-movies",
+   "alignItems": "left",
+   "itemsPerRow": 4,
+   "horizontalSpacing": 32,
+   "verticalSpacing": 32,
+   "matchMaxCardHeight": false,
+   "cards": [
+    {
+     "id": "EG00526933",
+     "type": "vertical",
+     "styleId": "listings-movie-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/pyaade/ET00526492",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Pyaade"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "UA16+"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Hindi"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Pyaade",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526492",
+      "event_group": "EG00526933",
+      "title": "Pyaade",
+      "language": "hindi",
+      "genre": "crime|suspense|thriller",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00522495",
+     "type": "vertical",
+     "styleId": "listings-movie-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/devi-vigyanam/ET00524872",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Devi Vigyanam"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "UA13+"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Hindi"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Devi Vigyanam",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00524872",
+      "event_group": "EG00522495",
+      "title": "Devi Vigyanam",
+      "language": "hindi",
+      "genre": "drama",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00527737",
+     "type": "vertical",
+     "styleId": "listings-movie-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/hubballi-hunters/ET00526535",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Hubballi Hunters"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "UA16+"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Kannada"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Hubballi Hunters",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00526535",
+      "event_group": "EG00527737",
+      "title": "Hubballi Hunters",
+      "language": "kannada",
+      "genre": "comedy|supernatural",
+      "region_code": "BANG"
+     }
+    },
+    {
+     "id": "EG00005014",
+     "type": "vertical",
+     "styleId": "listings-movie-card-style",
+     "ctaUrl": "https://in.bookmyshow.com/movies/bengaluru/kabhi-khushi-kabhie-gham/ET00003004",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "card-title-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Kabhi Khushi Kabhie Gham"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "U"
+        }
+       ]
+      },
+      {
+       "maxLines": 1,
+       "styleId": "card-muted-text-01",
+       "components": [
+        {
+         "type": "text",
+         "text": "Hindi"
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "seoText": "Kabhi Khushi Kabhie Gham",
+     "cardDivisions": [],
+     "analytics": {
+      "event_code": "ET00003004",
+      "event_group": "EG00005014",
+      "title": "Kabhi Khushi Kabhie Gham",
+      "language": "hindi",
+      "genre": "drama|family|romantic",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  }
+ ]
+}

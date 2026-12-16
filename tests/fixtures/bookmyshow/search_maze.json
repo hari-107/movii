@@ -1,0 +1,381 @@
+{
+ "metadata": {
+  "totalHits": 17
+ },
+ "data": {
+  "sequence": [
+   "search-oc-bar-desktop",
+   "chip-filters-v2",
+   "result-count",
+   "search-vi-v2-results"
+  ],
+  "widgets": {
+   "search-vi-v2-results": {
+    "id": "searchResultsV2",
+    "type": "vertical",
+    "data": {
+     "cards": {
+      "layoutId": "search-vi-v2-results-container-desktop",
+      "data": [
+       {
+        "data": {
+         "identifier": "ET00526656",
+         "result-title": "The Maze",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/movies/the-maze/ET00526656",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "ET00526656"
+           }
+          },
+          "analytics": {
+           "type": "movies",
+           "product": "movies",
+           "entity_code": "ET00526656",
+           "metadata": {
+            "content_status": "bookable"
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "In upcoming movies | ",
+         "result-language": "Telugu"
+        }
+       },
+       {
+        "data": {
+         "identifier": "ET00377016",
+         "result-title": "Maze",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/movies/maze/ET00377016",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "ET00377016"
+           }
+          },
+          "analytics": {
+           "type": "movies",
+           "product": "movies",
+           "entity_code": "ET00377016",
+           "metadata": {
+            "content_status": "bookable"
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "In Streaming"
+        }
+       },
+       {
+        "data": {
+         "identifier": "ET00463218",
+         "result-title": "\"Mazedar\" Kids Camp Pottery workshop",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/events/dot-mandala-festive-workshop/ET00463218",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "ET00463218"
+           }
+          },
+          "analytics": {
+           "type": "events",
+           "product": "events",
+           "entity_code": "ET00463218",
+           "metadata": {
+            "content_status": "bookable"
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "In kids | ",
+         "result-date": "16th Dec - 26th Dec",
+         "result-location": "Dorangos Cafe: Bandra."
+        }
+       },
+       {
+        "data": {
+         "identifier": "ET00510035",
+         "result-title": "Munshi Premchand ki Mazedaar Kahaniyaan",
+         "result-tag": "UNAVAILABLE",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/plays/munshi-premchand-ki-mazedaar-kahaniyaan/ET00510035",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "ET00510035"
+           }
+          },
+          "analytics": {
+           "type": "plays",
+           "product": "plays",
+           "entity_code": "ET00510035",
+           "metadata": {
+            "content_status": "outdated"
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-tag-recent-desktop",
+         "result-context": "In storytelling"
+        }
+       },
+       {
+        "data": {
+         "identifier": "1061047",
+         "result-title": "Dan Mazer",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/person/dan-mazer/1061047",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "1061047"
+           }
+          },
+          "analytics": {
+           "type": "persons",
+           "product": "persons",
+           "entity_code": "1061047",
+           "metadata": {
+            "content_status": null
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "As a Director | Writer & 1 more"
+        }
+       },
+       {
+        "data": {
+         "identifier": "2025897",
+         "result-title": "Mazel Vyas",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/person/mazel-vyas/2025897",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "2025897"
+           }
+          },
+          "analytics": {
+           "type": "persons",
+           "product": "persons",
+           "entity_code": "2025897",
+           "metadata": {
+            "content_status": null
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "As an Actor"
+        }
+       },
+       {
+        "data": {
+         "identifier": "27145",
+         "result-title": "Dan Mazeau",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/person/dan-mazeau/27145",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "27145"
+           }
+          },
+          "analytics": {
+           "type": "persons",
+           "product": "persons",
+           "entity_code": "27145",
+           "metadata": {
+            "content_status": null
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "As a Writer"
+        }
+       },
+       {
+        "data": {
+         "identifier": "2665",
+         "result-title": "Adam Mazer",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/person/adam-mazer/2665",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "2665"
+           }
+          },
+          "analytics": {
+           "type": "persons",
+           "product": "persons",
+           "entity_code": "2665",
+           "metadata": {
+            "content_status": null
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "As a Writer"
+        }
+       },
+       {
+        "data": {
+         "identifier": "2007009",
+         "result-title": "Susan Mazer",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/person/susan-mazer/2007009",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "2007009"
+           }
+          },
+          "analytics": {
+           "type": "persons",
+           "product": "persons",
+           "entity_code": "2007009",
+           "metadata": {
+            "content_status": null
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "As an Actor"
+        }
+       },
+       {
+        "data": {
+         "identifier": "1074058",
+         "result-title": "Arthur Mazet",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/person/arthur-mazet/1074058",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "1074058"
+           }
+          },
+          "analytics": {
+           "type": "persons",
+           "product": "persons",
+           "entity_code": "1074058",
+           "metadata": {
+            "content_status": null
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "As an Actor"
+        }
+       },
+       {
+        "data": {
+         "identifier": "ET00422388",
+         "result-title": "Bridget Jones: Mad About the Boy",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/movies/bridget-jones-mad-about-the-boy/ET00422388",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "ET00422388"
+           }
+          },
+          "analytics": {
+           "type": "movies",
+           "product": "movies",
+           "entity_code": "ET00422388",
+           "metadata": {
+            "content_status": "bookable"
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "In Streaming | ",
+         "result-language": "English"
+        }
+       },
+       {
+        "data": {
+         "identifier": "ET00499326",
+         "result-title": "Make a Pup",
+         "cta": {
+          "type": "variable",
+          "url": "https://in.bookmyshow.com/events/make-a-pup/ET00499326",
+          "additionalData": {
+           "ctaId": "search-vi-v2-results-cta"
+          },
+          "nextCTA": {
+           "type": "save",
+           "additionalData": {
+            "identifier": "ET00499326"
+           }
+          },
+          "analytics": {
+           "type": "events",
+           "product": "events",
+           "entity_code": "ET00499326",
+           "metadata": {
+            "content_status": "bookable"
+           }
+          }
+         },
+         "recent-search-layout-id": "search-vi-v2-card-no-tag-recent-desktop",
+         "result-context": "In workshops | ",
+         "result-date": "16th Dec & 17th Dec",
+         "result-location": "Brik Oven, Sarjapur Road: Bengaluru"
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

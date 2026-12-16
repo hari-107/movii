@@ -1,0 +1,52 @@
+{
+ "data": {
+  "header": {
+   "title": {
+    "styleId": "header-title-v2",
+    "text": "The Maze"
+   },
+   "subtitle": {
+    "styleId": "screen-subtitle",
+    "text": "Movie runtime: 2h 3m"
+   },
+   "startActions": [
+    {
+     "cta": {
+      "type": "closeScreen"
+     }
+    }
+   ],
+   "endActions": [
+    {
+     "cta": {
+      "type": "searchView"
+     }
+    }
+   ],
+   "backgroundColor": "#FFFFFF",
+   "searchBackgroundColor": "#FFFFFF",
+   "searchForegroundColor": "#000000",
+   "additionalData": {
+    "eventCensor": "UA16+",
+    "genre": "Drama|Psychological"
+   }
+  },
+  "additionalData": {},
+  "addOnWidgets": {}
+ },
+ "metadata": {
+  "error": {
+   "title": "Uh-oh! We couldn't find anything.",
+   "message": "There are no shows available in this region.",
+   "errorCode": "1a.1b.2001",
+   "action": {
+    "label": "Change Location",
+    "backgroundColor": "#EB4E62",
+    "textColor": "#FFFFFF",
+    "cta": {
+     "type": "changeLocation"
+    }
+   }
+  }
+ }
+}

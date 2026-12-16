@@ -1,0 +1,927 @@
+{
+ "data": {
+  "additionalData": {
+   "dateCode": "20261216",
+   "eventCode": "ET00509728"
+  },
+  "bottomSheetData": {
+   "filter": {
+    "widgets": [
+     {
+      "type": "chip-list",
+      "text": "Price Range",
+      "data": [
+       {
+        "type": "chip",
+        "title": "₹0 - ₹100",
+        "cta": {
+         "type": "selectFilter",
+         "analytics": {
+          "category": "price",
+          "event_action": "bottom_filter",
+          "event_name": "showtime_actions",
+          "event_type": "click",
+          "label": "0-100"
+         },
+         "additionalData": {
+          "filterID": "pf1",
+          "filterLevel": "both",
+          "categoryId": "price"
+         }
+        }
+       },
+       {
+        "type": "chip",
+        "title": "₹101 - ₹200",
+        "cta": {
+         "type": "selectFilter",
+         "analytics": {
+          "category": "price",
+          "event_action": "bottom_filter",
+          "event_name": "showtime_actions",
+          "event_type": "click",
+          "label": "101-200"
+         },
+         "additionalData": {
+          "filterID": "pf2",
+          "filterLevel": "both",
+          "categoryId": "price"
+         }
+        }
+       },
+       {
+        "type": "chip",
+        "title": "₹201 - ₹300",
+        "cta": {
+         "type": "selectFilter",
+         "analytics": {
+          "category": "price",
+          "event_action": "bottom_filter",
+          "event_name": "showtime_actions",
+          "event_type": "click",
+          "label": "201-300"
+         },
+         "additionalData": {
+          "filterID": "pf3",
+          "filterLevel": "both",
+          "categoryId": "price"
+         }
+        }
+       },
+       {
+        "type": "chip",
+        "title": "₹301 - ₹400",
+        "cta": {
+         "type": "selectFilter",
+         "analytics": {
+          "category": "price",
+          "event_action": "bottom_filter",
+          "event_name": "showtime_actions",
+          "event_type": "click",
+          "label": "301-400"
+         },
+         "additionalData": {
+          "filterID": "pf4",
+          "filterLevel": "both",
+          "categoryId": "price"
+         }
+        }
+       },
+       {
+        "type": "chip",
+        "title": "₹401 - ₹500",
+        "cta": {
+         "type": "selectFilter",
+         "analytics": {
+          "category": "price",
+          "event_action": "bottom_filter",
+          "event_name": "showtime_actions",
+          "event_type": "click",
+          "label": "401-500"
+         },
+         "additionalData": {
+          "filterID": "pf5",
+          "filterLevel": "both",
+          "categoryId": "price"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "topStickyWidgets": [
+   {
+    "type": "horizontal-block-list",
+    "data": [
+     {
+      "type": "vertical-text-list",
+      "id": "20261216",
+      "styleId": "date-selected",
+      "data": [
+       {
+        "text": "WED",
+        "styleId": "weekday-title-selected"
+       },
+       {
+        "text": "16",
+        "styleId": "date-title-selected"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle-selected"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "analytics": {
+        "event_action": "date",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "2026-12-16"
+       },
+       "additionalData": {
+        "dateCode": "20261216"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261217",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "THU",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "17",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "analytics": {
+        "event_action": "date",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "2026-12-17"
+       },
+       "additionalData": {
+        "dateCode": "20261217"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261218",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "FRI",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "18",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "analytics": {
+        "event_action": "date",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "2026-12-18"
+       },
+       "additionalData": {
+        "dateCode": "20261218"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261219",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "SAT",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "19",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "analytics": {
+        "event_action": "date",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "2026-12-19"
+       },
+       "additionalData": {
+        "dateCode": "20261219"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261220",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "SUN",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "20",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "analytics": {
+        "event_action": "date",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "2026-12-20"
+       },
+       "additionalData": {
+        "dateCode": "20261220"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261221",
+      "styleId": "date-disabled",
+      "data": [
+       {
+        "text": "MON",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "21",
+        "styleId": "date-title-disabled"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle-disabled"
+       }
+      ]
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261222",
+      "styleId": "date-disabled",
+      "data": [
+       {
+        "text": "TUE",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "22",
+        "styleId": "date-title-disabled"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle-disabled"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "horizontal-text-list",
+    "data": [
+     {
+      "styleId": "format-style",
+      "leftText": {
+       "data": [
+        {
+         "components": [
+          {
+           "uuid": "format-left-title-1",
+           "type": "text",
+           "styleId": "format-left-title",
+           "text": "Tamil  •  2D"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "cta": {
+     "type": "bottomsheet",
+     "id": "format-selector"
+    }
+   },
+   {
+    "type": "horizontal-pill-list",
+    "id": "filter-list",
+    "stickyWidget": {
+     "type": "vertical-text-list",
+     "styleId": "sortby-pill",
+     "iconUrl": "https://assets-in.bmscdn.com/moviesmaster/movies-showtimes/v4/common/down-chevron.png",
+     "data": [
+      {
+       "text": "Sort by",
+       "styleId": "sticky-pill-sortby"
+      }
+     ],
+     "cta": {
+      "type": "bottomsheet",
+      "id": "sortBy",
+      "analytics": {
+       "category": "sort",
+       "event_action": "quick_filter",
+       "event_name": "showtime_actions",
+       "event_type": "click"
+      }
+     },
+     "startIcon": {
+      "url": "https://assets-in.bmscdn.com/moviesmaster/movies-showtimes/v4/common/sortbyStarticon.png"
+     }
+    },
+    "data": [
+     {
+      "type": "chip",
+      "title": "Special Formats",
+      "imageUrl": "https://assets-in.bmscdn.com/moviesmaster/movies-showtimes/v4/common/down-chevron.png",
+      "cta": {
+       "type": "bottomsheet",
+       "id": "specialFormat",
+       "analytics": {
+        "category": "special_format",
+        "event_action": "quick_filter",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "chip_filters"
+       },
+       "additionalData": {
+        "filterID": "specialFormat",
+        "filterLevel": "both",
+        "categoryId": "special_format",
+        "selectionRank": 1,
+        "showBadge": true
+       }
+      }
+     },
+     {
+      "type": "chip",
+      "title": "Cancellable",
+      "cta": {
+       "type": "filter",
+       "id": "cancellation",
+       "analytics": {
+        "category": "cancel",
+        "event_action": "quick_filter",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "Cancellable"
+       },
+       "additionalData": {
+        "filterID": "cancellation",
+        "filterLevel": "parent",
+        "categoryId": "cancellation",
+        "selectionRank": 1
+       }
+      }
+     },
+     {
+      "type": "chip",
+      "title": "₹0 - ₹100",
+      "cta": {
+       "type": "filter",
+       "analytics": {
+        "category": "price",
+        "event_action": "quick_filter",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "0-100"
+       },
+       "additionalData": {
+        "filterID": "pf1",
+        "filterLevel": "both",
+        "categoryId": "price"
+       }
+      }
+     },
+     {
+      "type": "chip",
+      "title": "₹101 - ₹200",
+      "cta": {
+       "type": "filter",
+       "analytics": {
+        "category": "price",
+        "event_action": "quick_filter",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "101-200"
+       },
+       "additionalData": {
+        "filterID": "pf2",
+        "filterLevel": "both",
+        "categoryId": "price"
+       }
+      }
+     },
+     {
+      "type": "chip",
+      "title": "₹201 - ₹300",
+      "cta": {
+       "type": "filter",
+       "analytics": {
+        "category": "price",
+        "event_action": "quick_filter",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "201-300"
+       },
+       "additionalData": {
+        "filterID": "pf3",
+        "filterLevel": "both",
+        "categoryId": "price"
+       }
+      }
+     },
+     {
+      "type": "chip",
+      "title": "₹301 - ₹400",
+      "cta": {
+       "type": "filter",
+       "analytics": {
+        "category": "price",
+        "event_action": "quick_filter",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "301-400"
+       },
+       "additionalData": {
+        "filterID": "pf4",
+        "filterLevel": "both",
+        "categoryId": "price"
+       }
+      }
+     },
+     {
+      "type": "chip",
+      "title": "₹401 - ₹500",
+      "cta": {
+       "type": "filter",
+       "analytics": {
+        "category": "price",
+        "event_action": "quick_filter",
+        "event_name": "showtime_actions",
+        "event_type": "click",
+        "label": "401-500"
+       },
+       "additionalData": {
+        "filterID": "pf5",
+        "filterLevel": "both",
+        "categoryId": "price"
+       }
+      }
+     },
+     {
+      "type": "chip",
+      "title": "Clear filters",
+      "styleId": "pill-highlighted",
+      "cta": {
+       "type": "clearFilter",
+       "analytics": {
+        "category": "reset",
+        "event_action": "quick_filter",
+        "event_name": "showtime_actions",
+        "event_type": "click"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "showtimeWidgets": [
+   {
+    "type": "groupList",
+    "id": "List_1",
+    "data": [
+     {
+      "type": "venueGroup",
+      "data": [
+       {
+        "type": "venue-card",
+        "id": "SRMJ",
+        "additionalData": {
+         "venueCode": "SRMJ",
+         "venueName": "Miraj Cinemas: SRK Mall, Coimbatore",
+         "seatLegendIds": [
+          "4",
+          "1",
+          "88",
+          "2"
+         ]
+        },
+        "filters": [
+         "cancellation",
+         "pf1",
+         "pf2",
+         "ag-3",
+         "ag-4",
+         "ag-5",
+         "tf3",
+         "tf4"
+        ],
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00509728"
+          },
+          "filters": [
+           "cancellation",
+           "tf3",
+           "tf4",
+           "pf1",
+           "pf2",
+           "ag-3",
+           "ag-4",
+           "ag-5"
+          ],
+          "showtimes": [
+           {
+            "title": "06:50 PM",
+            "screenAttr": "4K Laser Atmos",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf1",
+             "pf2",
+             "ag-3",
+             "ag-4",
+             "ag-5",
+             "tf3"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "51457",
+             "availStatus": "3",
+             "cutOffDateTime": "202612161935",
+             "cutOffDateTimeEpoch": "1797429900",
+             "showDateCode": "20261216",
+             "showDateTime": "202612161850",
+             "showTimeCode": "1850",
+             "showTime": "06:50 PM",
+             "attributes": "4K Laser Atmos"
+            }
+           },
+           {
+            "title": "10:05 PM",
+            "screenAttr": "4K Laser Atmos",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf1",
+             "pf2",
+             "ag-3",
+             "ag-4",
+             "ag-5",
+             "tf4"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "51458",
+             "availStatus": "3",
+             "cutOffDateTime": "202612162250",
+             "cutOffDateTimeEpoch": "1797441600",
+             "showDateCode": "20261216",
+             "showDateTime": "202612162205",
+             "showTimeCode": "2205",
+             "showTime": "10:05 PM",
+             "attributes": "4K Laser Atmos"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "venue-card",
+        "id": "BWCB",
+        "additionalData": {
+         "venueCode": "BWCB",
+         "venueName": "Broadway Cinemas: Coimbatore",
+         "seatLegendIds": [
+          "1",
+          "88",
+          "2"
+         ]
+        },
+        "filters": [
+         "pf1",
+         "pf2",
+         "pf3",
+         "pf5",
+         "ag-3",
+         "ag-5",
+         "tf2",
+         "tf3",
+         "tf4"
+        ],
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00509728"
+          },
+          "filters": [
+           "pf1",
+           "pf2",
+           "ag-3",
+           "tf2",
+           "pf5",
+           "tf3",
+           "pf3",
+           "ag-5",
+           "tf4"
+          ],
+          "showtimes": [
+           {
+            "title": "03:30 PM",
+            "screenAttr": "4K DOLBY ATMOS",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf1",
+             "pf2",
+             "ag-3",
+             "ag-5",
+             "tf2"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "57778",
+             "availStatus": "3",
+             "cutOffDateTime": "202612161540",
+             "cutOffDateTimeEpoch": "1797415800",
+             "showDateCode": "20261216",
+             "showDateTime": "202612161530",
+             "showTimeCode": "1530",
+             "showTime": "03:30 PM",
+             "attributes": "4K DOLBY ATMOS"
+            }
+           },
+           {
+            "title": "04:05 PM",
+            "screenAttr": "GOLD",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf5",
+             "tf3"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "57812",
+             "availStatus": "3",
+             "cutOffDateTime": "202612161615",
+             "cutOffDateTimeEpoch": "1797417900",
+             "showDateCode": "20261216",
+             "showDateTime": "202612161605",
+             "showTimeCode": "1605",
+             "showTime": "04:05 PM",
+             "attributes": "GOLD"
+            }
+           },
+           {
+            "title": "07:20 PM",
+            "screenAttr": "GOLD",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf5",
+             "tf4"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "57760",
+             "availStatus": "3",
+             "cutOffDateTime": "202612161930",
+             "cutOffDateTimeEpoch": "1797429600",
+             "showDateCode": "20261216",
+             "showDateTime": "202612161920",
+             "showTimeCode": "1920",
+             "showTime": "07:20 PM",
+             "attributes": "GOLD"
+            }
+           },
+           {
+            "title": "07:30 PM",
+            "screenAttr": "4K DOLBY ATMOS",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf1",
+             "pf2",
+             "ag-3",
+             "ag-5",
+             "tf4"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "57775",
+             "availStatus": "3",
+             "cutOffDateTime": "202612161940",
+             "cutOffDateTimeEpoch": "1797430200",
+             "showDateCode": "20261216",
+             "showDateTime": "202612161930",
+             "showTimeCode": "1930",
+             "showTime": "07:30 PM",
+             "attributes": "4K DOLBY ATMOS"
+            }
+           },
+           {
+            "title": "07:40 PM",
+            "screenAttr": "EPIQ SCREEN",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf3",
+             "tf4"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "57772",
+             "availStatus": "3",
+             "cutOffDateTime": "202612161950",
+             "cutOffDateTimeEpoch": "1797430800",
+             "showDateCode": "20261216",
+             "showDateTime": "202612161940",
+             "showTimeCode": "1940",
+             "showTime": "07:40 PM",
+             "attributes": "EPIQ SCREEN"
+            }
+           },
+           {
+            "title": "10:10 PM",
+            "screenAttr": "4K DOLBY ATMOS",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf1",
+             "pf2",
+             "ag-3",
+             "ag-5",
+             "tf4"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "57836",
+             "availStatus": "3",
+             "cutOffDateTime": "202612162220",
+             "cutOffDateTimeEpoch": "1797439800",
+             "showDateCode": "20261216",
+             "showDateTime": "202612162210",
+             "showTimeCode": "2210",
+             "showTime": "10:10 PM",
+             "attributes": "4K DOLBY ATMOS"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "venue-card",
+        "id": "CCCB",
+        "additionalData": {
+         "venueCode": "CCCB",
+         "venueName": "Cosmo Cinemas PEELAMEDU AC 4K RGB Laser:Coimbatore",
+         "seatLegendIds": [
+          "4",
+          "1",
+          "88",
+          "2"
+         ]
+        },
+        "filters": [
+         "cancellation",
+         "pf2",
+         "ag-3",
+         "tf2",
+         "tf3"
+        ],
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00509728"
+          },
+          "filters": [
+           "cancellation",
+           "pf2",
+           "ag-3",
+           "tf2",
+           "tf3"
+          ],
+          "showtimes": [
+           {
+            "title": "02:30 PM",
+            "screenAttr": "DOLBY ATMOS",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf2",
+             "ag-3",
+             "tf2"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "21543",
+             "availStatus": "3",
+             "cutOffDateTime": "202612161500",
+             "cutOffDateTimeEpoch": "1797413400",
+             "showDateCode": "20261216",
+             "showDateTime": "202612161430",
+             "showTimeCode": "1430",
+             "showTime": "02:30 PM",
+             "attributes": "DOLBY ATMOS"
+            }
+           },
+           {
+            "title": "06:30 PM",
+            "screenAttr": "DOLBY ATMOS",
+            "styleId": "green-pill-with-border",
+            "filters": [
+             "pf2",
+             "ag-3",
+             "tf3"
+            ],
+            "cta": {
+             "type": "showTimeRedirect"
+            },
+            "additionalData": {
+             "sessionId": "21544",
+             "availStatus": "3",
+             "cutOffDateTime": "202612161900",
+             "cutOffDateTimeEpoch": "1797427800",
+             "showDateCode": "20261216",
+             "showDateTime": "202612161830",
+             "showTimeCode": "1830",
+             "showTime": "06:30 PM",
+             "attributes": "DOLBY ATMOS"
+            }
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "availableFilters": [
+   "ag-2",
+   "ag-3",
+   "ag-4",
+   "ag-5",
+   "ag-7",
+   "cancellation",
+   "pf1",
+   "pf2",
+   "pf3",
+   "pf4",
+   "pf5",
+   "tf2",
+   "tf3",
+   "tf4"
+  ]
+ },
+ "metadata": {}
+}

@@ -1,0 +1,320 @@
+{
+ "BookMyShow": {
+  "TopCities": [
+   {
+    "Alias": [
+     "mumbai: western",
+     "mumbai: south & central",
+     "ulhasnagar",
+     "navi mumbai",
+     "kalyan",
+     "thane",
+     "bombay",
+     "mumbai"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "MUMBAI",
+    "RegionName": "Mumbai",
+    "StateCode": "MH",
+    "StateName": "Maharashtra",
+    "RegionSlug": "mumbai",
+    "Seq": "1",
+    "HonourSubregionSlug": false,
+    "SubRegions": [
+     {
+      "AllowSales": "Y",
+      "Seq": "1",
+      "SubRegionCode": "MWEST",
+      "SubRegionName": "Mumbai: Western",
+      "SubRegionSlug": "mumbai-western"
+     },
+     {
+      "AllowSales": "Y",
+      "Seq": "2",
+      "SubRegionCode": "MCENT",
+      "SubRegionName": "Mumbai: South & Central",
+      "SubRegionSlug": "mumbai-south-central"
+     }
+    ],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "gurugram (gurgaon)",
+     "kundli",
+     "pilkhuwa",
+     "ghaziabad",
+     "faridabad",
+     "noida",
+     "delhi",
+     "greater noida",
+     "delhi-ncr"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "NCR",
+    "RegionName": "Delhi-NCR",
+    "StateCode": "DL",
+    "StateName": "Delhi",
+    "RegionSlug": "national-capital-region-ncr",
+    "Seq": "2",
+    "HonourSubregionSlug": true,
+    "SubRegions": [
+     {
+      "AllowSales": "Y",
+      "Seq": "1",
+      "SubRegionCode": "DELHI",
+      "SubRegionName": "Delhi",
+      "SubRegionSlug": "delhi"
+     },
+     {
+      "AllowSales": "Y",
+      "Seq": "2",
+      "SubRegionCode": "GURG",
+      "SubRegionName": "Gurugram (Gurgaon)",
+      "SubRegionSlug": "gurugram-gurgaon"
+     }
+    ],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "bengaluru"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "BANG",
+    "RegionName": "Bengaluru",
+    "StateCode": "KT",
+    "StateName": "Karnataka",
+    "RegionSlug": "bengaluru",
+    "Seq": "3",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "hyderabad"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "HYD",
+    "RegionName": "Hyderabad",
+    "StateCode": "TG",
+    "StateName": "Telangana",
+    "RegionSlug": "hyderabad",
+    "Seq": "4",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "zirakpur",
+     "chandigarh",
+     "mohali"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "CHD",
+    "RegionName": "Chandigarh",
+    "StateCode": "PB",
+    "StateName": "Punjab",
+    "RegionSlug": "chandigarh",
+    "Seq": "5",
+    "HonourSubregionSlug": false,
+    "SubRegions": [
+     {
+      "AllowSales": "Y",
+      "Seq": "2",
+      "SubRegionCode": "MOLI",
+      "SubRegionName": "Mohali",
+      "SubRegionSlug": "mohali"
+     },
+     {
+      "AllowSales": "Y",
+      "Seq": "3",
+      "SubRegionCode": "ZRIK",
+      "SubRegionName": "Zirakpur",
+      "SubRegionSlug": "zirakpur"
+     }
+    ],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "ahmedabad"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "AHD",
+    "RegionName": "Ahmedabad",
+    "StateCode": "GJ",
+    "StateName": "Gujarat",
+    "RegionSlug": "ahmedabad",
+    "Seq": "6",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "pune"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "PUNE",
+    "RegionName": "Pune",
+    "StateCode": "MH",
+    "StateName": "Maharashtra",
+    "RegionSlug": "pune",
+    "Seq": "7",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "chennai",
+     "madras"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "CHEN",
+    "RegionName": "Chennai",
+    "StateCode": "TN",
+    "StateName": "Tamil Nadu",
+    "RegionSlug": "chennai",
+    "Seq": "8",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "kolkata"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "KOLK",
+    "RegionName": "Kolkata",
+    "StateCode": "WB",
+    "StateName": "West Bengal",
+    "RegionSlug": "kolkata",
+    "Seq": "9",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "kochi",
+     "cochin"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "KOCH",
+    "RegionName": "Kochi",
+    "StateCode": "KL",
+    "StateName": "Kerala",
+    "RegionSlug": "kochi",
+    "Seq": "10",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   }
+  ],
+  "OtherCities": [
+   {
+    "Alias": [
+     "aalo"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "AALU",
+    "RegionName": "Aalo",
+    "StateCode": "AR",
+    "StateName": "Arunachal Pradesh",
+    "RegionSlug": "aalo",
+    "Seq": "99",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "banga"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "BNGA",
+    "RegionName": "Banga",
+    "StateCode": "PB",
+    "StateName": "Punjab",
+    "RegionSlug": "banga",
+    "Seq": "99",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "bangaon"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "BAGO",
+    "RegionName": "Bangaon",
+    "StateCode": "WB",
+    "StateName": "West Bengal",
+    "RegionSlug": "bangaon",
+    "Seq": "99",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "mysuru (mysore)"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "MYS",
+    "RegionName": "Mysuru (Mysore)",
+    "StateCode": "KT",
+    "StateName": "Karnataka",
+    "RegionSlug": "mysuru-mysore",
+    "Seq": "99",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "udalguri"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "UDG",
+    "RegionName": "Udalguri",
+    "StateCode": "AS",
+    "StateName": "Assam",
+    "RegionSlug": "udalguri",
+    "Seq": "99",
+    "HonourSubregionSlug": false,
+    "SubRegions": [
+     {
+      "AllowSales": "Y",
+      "Seq": "99",
+      "SubRegionCode": "UDGZ",
+      "SubRegionName": "Udalguri",
+      "SubRegionSlug": "udalguri"
+     }
+    ],
+    "CountryCode": "IN"
+   },
+   {
+    "Alias": [
+     "udalguri"
+    ],
+    "AllowSales": "Y",
+    "RegionCode": "UDGZ",
+    "RegionName": "Udalguri",
+    "StateCode": "AS",
+    "StateName": "Assam",
+    "RegionSlug": "udalguri",
+    "Seq": "99",
+    "HonourSubregionSlug": false,
+    "SubRegions": [],
+    "CountryCode": "IN"
+   }
+  ]
+ }
+}

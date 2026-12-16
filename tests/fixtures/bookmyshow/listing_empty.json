@@ -1,0 +1,99 @@
+{
+ "filterRoute": "/movies-bengaluru",
+ "header": {
+  "title": "Now Showing",
+  "subtitle": "Bengaluru"
+ },
+ "listings": [
+  {
+   "id": "COMING_SOON_MOBILE",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "-3862046444250241834",
+   "itemsPerRow": 1,
+   "horizontalSpacing": 8,
+   "verticalSpacing": 8,
+   "matchMaxCardHeight": true,
+   "showIndicators": false,
+   "childWidgets": [],
+   "cards": [
+    {
+     "id": "39e4227f-3d1d-46aa-a082-df32aa912497",
+     "type": "vertical",
+     "styleId": "129607089601623015",
+     "ctaUrl": "https://in.bookmyshow.com/explore/upcoming-movies-bengaluru?referrerBase=movies",
+     "text": [],
+     "tags": [],
+     "buttons": [],
+     "cardDivisions": [],
+     "analytics": {
+      "title": "Coming Soon",
+      "language": "",
+      "genre": "",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  },
+  {
+   "id": "NoDataFoundForMoviesImage",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "placeholder-image-widget-style",
+   "itemsPerRow": 1,
+   "horizontalSpacing": 0,
+   "verticalSpacing": 0,
+   "matchMaxCardHeight": false,
+   "showIndicators": false,
+   "cards": [
+    {
+     "type": "vertical",
+     "styleId": "empty-card-style",
+     "text": [],
+     "tags": [],
+     "buttons": [],
+     "cardDivisions": [],
+     "analytics": {
+      "title": "",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  },
+  {
+   "id": "NoDataFoundForMoviesHeading",
+   "type": "flexbox",
+   "isSticky": false,
+   "styleId": "heading-widget-style",
+   "itemsPerRow": 1,
+   "horizontalSpacing": 0,
+   "verticalSpacing": 0,
+   "matchMaxCardHeight": false,
+   "showIndicators": false,
+   "cards": [
+    {
+     "type": "vertical",
+     "styleId": "empty-card-without-image-style",
+     "text": [
+      {
+       "maxLines": 2,
+       "styleId": "heading-text-style",
+       "components": [
+        {
+         "type": "text",
+         "text": "Oops, there are no cinemas near you."
+        }
+       ]
+      }
+     ],
+     "tags": [],
+     "buttons": [],
+     "analytics": {
+      "title": "Oops, there are no cinemas near you.",
+      "region_code": "BANG"
+     }
+    }
+   ]
+  }
+ ]
+}

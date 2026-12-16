@@ -1,0 +1,21 @@
+[project]
+name = "moviebot"
+version = "0.1.0"
+description = "Telegram bot that alerts when movie bookings open on BookMyShow"
+requires-python = ">=3.12"
+dependencies = [
+    "curl-cffi>=0.17.1",
+    "python-dotenv>=1.2.4",
+    "python-telegram-bot[job-queue]>=22.8",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

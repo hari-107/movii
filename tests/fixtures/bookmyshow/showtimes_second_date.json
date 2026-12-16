@@ -1,0 +1,353 @@
+{
+ "data": {
+  "header": {
+   "title": {
+    "text": "Avengers: Doomsday"
+   }
+  },
+  "additionalData": {
+   "dateCode": "20261218",
+   "eventCode": "ET00439706"
+  },
+  "topStickyWidgets": [
+   {
+    "type": "horizontal-block-list",
+    "data": [
+     {
+      "type": "vertical-text-list",
+      "id": "20261217",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "THU",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "17",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261217"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261218",
+      "styleId": "date-selected",
+      "data": [
+       {
+        "text": "FRI",
+        "styleId": "weekday-title-selected"
+       },
+       {
+        "text": "18",
+        "styleId": "date-title-selected"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle-selected"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261218"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261219",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "SAT",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "19",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261219"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261220",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "SUN",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "20",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261220"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261221",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "MON",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "21",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261221"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261222",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "TUE",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "22",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261222"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261223",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "WED",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "23",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261223"
+       }
+      }
+     },
+     {
+      "type": "vertical-text-list",
+      "id": "20261224",
+      "styleId": "date-default",
+      "data": [
+       {
+        "text": "THU",
+        "styleId": "weekday-title"
+       },
+       {
+        "text": "24",
+        "styleId": "date-title"
+       },
+       {
+        "text": "DEC",
+        "styleId": "date-subtitle"
+       }
+      ],
+      "cta": {
+       "type": "dateSelector",
+       "additionalData": {
+        "dateCode": "20261224"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "showtimeWidgets": [
+   {
+    "type": "adtech",
+    "data": [
+     {
+      "id": "AD_MOVIE_SHOWTIMES_CARD"
+     }
+    ]
+   },
+   {
+    "type": "groupList",
+    "data": [
+     {
+      "type": "venueGroup",
+      "id": "Venue_GROUP_1",
+      "data": [
+       {
+        "type": "venue-card",
+        "id": "TDCA",
+        "additionalData": {
+         "venueCode": "TDCA",
+         "venueName": "Sri Thirumala 4K A/C Dolby Atmos: Agara"
+        },
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00439706"
+          },
+          "showtimes": [
+           {
+            "title": "01:00 PM",
+            "screenAttr": "4K DOLBY  ATMOS",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261218",
+             "showTime": "01:00 PM",
+             "showDateTime": "202612181300"
+            }
+           },
+           {
+            "title": "06:50 PM",
+            "screenAttr": "4K DOLBY  ATMOS",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261218",
+             "showTime": "06:50 PM",
+             "showDateTime": "202612181850"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "venue-card",
+        "id": "VCTP",
+        "additionalData": {
+         "venueCode": "VCTP",
+         "venueName": "V Cinemas: T.C Palya Main Road, Ramamurthy Nagar"
+        },
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00439706"
+          },
+          "showtimes": [
+           {
+            "title": "10:25 AM",
+            "screenAttr": "LASER",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261218",
+             "showTime": "10:25 AM",
+             "showDateTime": "202612181025"
+            }
+           },
+           {
+            "title": "01:20 PM",
+            "screenAttr": "LASER",
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261218",
+             "showTime": "01:20 PM",
+             "showDateTime": "202612181320"
+            }
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "venue-card",
+        "id": "MKBG",
+        "additionalData": {
+         "venueCode": "MKBG",
+         "venueName": "Mukunda 4K Dolby Atmos: M.S.Nagar"
+        },
+        "showtimesSections": [
+         {
+          "additionalData": {
+           "eventCode": "ET00439706"
+          },
+          "showtimes": [
+           {
+            "title": "11:30 AM",
+            "screenAttr": null,
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261218",
+             "showTime": "11:30 AM",
+             "showDateTime": "202612181130"
+            }
+           },
+           {
+            "title": "02:30 PM",
+            "screenAttr": null,
+            "additionalData": {
+             "availStatus": "3",
+             "showDateCode": "20261218",
+             "showTime": "02:30 PM",
+             "showDateTime": "202612181430"
+            }
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "metadata": {}
+}

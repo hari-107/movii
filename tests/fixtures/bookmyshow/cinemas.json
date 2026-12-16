@@ -1,0 +1,254 @@
+{
+ "venues": [
+  {
+   "VenueCode": "PVOO",
+   "VenueName": "PVR: Orion Mall, Dr Rajkumar Road",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "IMMO",
+   "VenueName": "INOX: Megaplex Mall of Asia Bangalore",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PSPR",
+   "VenueName": "PVR: Superplex Forum Mall, Kanakapura Road",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "ACKB",
+   "VenueName": "AMB Cinemas Kapali: Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PVFF",
+   "VenueName": "PVR: Nexus (Formerly Forum), Koramangala",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "CFBS",
+   "VenueName": "Cinepolis: Nexus Shantiniketan, Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PVER",
+   "VenueName": "PVR: Vega City, Bannerghatta Road",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "IMCB",
+   "VenueName": "INOX: M5 Ecity, Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "CEHR",
+   "VenueName": "Cinephile HSR Layout: PNR Felicity Mall Haralur Rd",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "CLGM",
+   "VenueName": "Cinepolis: Lulu Mall, Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PBMM",
+   "VenueName": "PVR: Bhartiya Mall of Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PVWW",
+   "VenueName": "PVR: VR Bengaluru, Whitefield Road",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "INRZ",
+   "VenueName": "INOX: Galleria Mall, Yelahanka",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PSLC",
+   "VenueName": "PVR: Soul Spirit Central Mall, Bellandur",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "CNRM",
+   "VenueName": "Cinepolis: Royal Meenakshi Mall",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PGFD",
+   "VenueName": "PVR: Global Mall, Mysore Road, Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "INMB",
+   "VenueName": "INOX: Mantri Square, Malleshwaram",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "MSMD",
+   "VenueName": "MIRAJ CINEMAS: TGN Lotus Elite, Sunkadakatte",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "SATB",
+   "VenueName": "Sandhya Cinema: Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PMSR",
+   "VenueName": "PVR: MSR Elements Mall, Tanisandhra Main Road",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "LKTH",
+   "VenueName": "Lakshmi Cinema 4K Dolby Atmos RGB Laser Tavarekere",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "BKDV",
+   "VenueName": "Brundha RGB Laser 4K Projection: Hongasandra DMart",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PGWB",
+   "VenueName": "PVR: GT World Mall, Magadi Road",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PMBR",
+   "VenueName": "PVR: Orion Uptown, Old Madras Road, Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "CPOE",
+   "VenueName": "Cinepolis: Orion Avenue Mall, Banaswadi",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  },
+  {
+   "VenueCode": "PDWR",
+   "VenueName": "PVR: Directors Cut, Forum Rex Walk Bengaluru",
+   "RegionCode": "BANG",
+   "SubRegionCode": "BANG",
+   "City": "Bengaluru",
+   "VenueType": "|MT|",
+   "isDown": false
+  }
+ ],
+ "downCinemasMessage": "Bookings for this cinema are not going through due to a connectivity issue.",
+ "error": {},
+ "filterOptions": {
+  "enabled": true,
+  "chipTitle": "SORT CINEMAS BY",
+  "options": [
+   {
+    "id": "default",
+    "title": "Default"
+   },
+   {
+    "id": "alphabeticalOrder",
+    "title": "Alphabetical Order"
+   }
+  ]
+ }
+}
