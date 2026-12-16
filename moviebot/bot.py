@@ -5,14 +5,20 @@ from __future__ import annotations
 import dataclasses
 import html
 import logging
+import math
+import re
 import secrets
+import sqlite3
 import time
-from collections.abc import Callable, Collection, Mapping, MutableMapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple
 
 from telegram import (
     BotCommand,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -26,14 +32,18 @@ from telegram.ext import (
     ApplicationBuilder,
     ApplicationHandlerStop,
     CallbackQueryHandler,
-    CommandHandler,
     ContextTypes,
     Defaults,
+    MessageHandler,
     TypeHandler,
+    filters,
 )
 
+from moviebot import access
 from moviebot.config import Config
-from moviebot.models import City, CityMovies, FavouriteTheatre, Movie, Theatre, Watch
+from moviebot.models import (
+    City, CityMovies, CommandOverride, FavouriteTheatre, Movie, Theatre, UserRecord, Watch,
+)
 from moviebot.poller import CycleSummary, Poller, WatchStatus, format_iso_date
 from moviebot.providers import build_providers
 from moviebot.providers.base import Provider, ProviderError
@@ -51,6 +61,11 @@ CALLBACK_DATA_LIMIT = 64  # bytes, Telegram's limit
 MESSAGE_SPLIT_LIMIT = 3500  # characters per message for long lists (Telegram's cap is 4096)
 FIRST_POLL_DELAY_SECONDS = 15
 FIRST_WINDOW_DELAY_SECONDS = 60
+# After the admin changes an interval in /settings, the job restarts this soon.
+CHANGED_POLL_DELAY_SECONDS = 15
+CHANGED_WINDOW_DELAY_SECONDS = 5
+POLL_JOB = "booking-poller"
+WINDOW_JOB = "show-time-poller"
 
 # callback data kinds
 CB_CITY = "c"  # c:<token>:<index>
@@ -59,6 +74,11 @@ CB_REMOVE = "rm"  # rm:<watch_id>
 CB_THEATRE = "t"  # t:<token>:<index>, add a favourite theatre
 CB_RULE = "r"  # r:<token>:<index>:<action>[:<movie>][:<choice>], a favourite's rule buttons
 CB_MOVIE_BUDGET = "mb"  # mb:<token>, "₹ Set budget for this movie" after a /watch pick
+# Admin buttons (access.ADMIN_CALLBACK_PREFIXES; only the admin may press them)
+CB_USERS = "au"  # au:<token>:<index>:<a|b|r> allow/block/reset a user; au:<token>:<page>:p pages
+CB_COMMANDS = "ac"  # ac:<token>:<index>:<h|a|r> hide/admin-only/reset a command; ac:<token>:0:x all
+CB_SETTINGS = "as"  # as:<setting index>:<choice index|d>, as:mode:<o|p>
+CB_ACCESS_REQUEST = "ar"  # ar:<a|b>:<chat_id>, the admin's answer to an access request
 
 # CB_RULE actions
 # Movie indices point into the pending entry's "movies" list of (movie_id, title).
@@ -94,19 +114,6 @@ PRICE_NOTE = (
     "₹101–200 range or cheaper."
 )
 
-COMMANDS = [
-    ("city", "Set your city: /city Bengaluru"),
-    ("watch", "Watch a movie: /watch Dune"),
-    ("list", "Show what you're watching"),
-    ("remove", "Stop watching a movie"),
-    ("addtheatre", "Add a favourite theatre: /addtheatre PVR Orion"),
-    ("theatres", "Your theatres: budgets and alert timing"),
-    ("cinemas", "All theatres in your city"),
-    ("movies", "Movies showing and coming soon in your city"),
-    ("check", "Check your movies right now"),
-    ("help", "How this bot works"),
-]
-
 PENDING_KEY = "pending"
 EXPIRED_TEXT = "That list expired, search again."
 THEATRES_EXPIRED_TEXT = "That list expired. Here is the current one."
@@ -114,6 +121,22 @@ STALE_BUTTON_TEXT = "That button is out of date. Use the command again."
 NO_WATCHES_NOTE = "Use /watch to add movies; then you can give each its own budget here."
 SET_CITY_FIRST_TEXT = "Set your city first with /city <i>name</i>."
 DENIED_TEXT = "Sorry, this is a private bot."
+ASKED_ADMIN_TEXT = "This is a private bot. I've asked the admin to let you in."
+LET_IN_TEXT = "The admin let you in. /help shows what I can do."
+UNKNOWN_COMMAND_TEXT = "I don't know that command. /help lists what I can do."
+ADMIN_ONLY_TEXT = "That command is only for the bot's admin."
+ADMIN_ONLY_BUTTON_TEXT = "That's only for the bot's admin."
+LIST_EXPIRED_TEXT = "That list expired. Here is the current one."
+NO_ADMIN_WARNING = (
+    "ADMIN_CHAT_ID is not set, so admin commands are off. Send /start to the bot, copy your "
+    "chat id from the 'started the bot' log line into .env, and restart."
+)
+ACCESS_REQUEST_INTERVAL = timedelta(hours=24)  # at most one access request per chat per this
+PENDING_REQUEST_WINDOW = timedelta(days=7)  # /admin counts access requests this recent
+USERS_PER_PAGE = 8
+COMMAND_KEY = "command"  # chat_data: (update_id, canonical name) of the command gate let through
+# Messages and edited messages that start with a bot command, like CommandHandler's default.
+COMMAND_FILTER = filters.UpdateType.MESSAGES & filters.COMMAND
 
 
 # --- runtime state ----------------------------------------------------------------------------
@@ -126,6 +149,45 @@ class BotState:
     providers: dict[str, Provider] = field(default_factory=dict)
     poller: Poller | None = None
     denied_told: set[int] = field(default_factory=set)  # chats already told they're not allowed
+    # Cached admin state, loaded in post_init and refreshed after every admin change
+    # (reload_access), so gate needn't query the database for each update.
+    overrides: dict[str, CommandOverride] = field(default_factory=dict)
+    mode: str = ""  # access.ACCESS_OPEN or ACCESS_PRIVATE
+    allowed: set[int] = field(default_factory=set)
+    blocked: set[int] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        if not self.mode:
+            self.mode = access.access_mode(None, self.config.allowed_chat_ids)
+
+
+def reload_access(state: BotState) -> None:
+    """Refresh the cached overrides, access mode and allowed/blocked sets from the store."""
+    store = state.store
+    if store is None:
+        raise RuntimeError("Store not initialised")
+    state.overrides = store.list_command_overrides()
+    state.mode = access.access_mode(
+        store.get_setting(access.ACCESS_MODE_KEY), state.config.allowed_chat_ids
+    )
+    state.allowed = store.user_ids_with_status(access.USER_ALLOWED)
+    state.blocked = store.user_ids_with_status(access.USER_BLOCKED)
+
+
+def is_admin(state: BotState, chat_id: int | None) -> bool:
+    return chat_id is not None and chat_id == state.config.admin_chat_id
+
+
+def chat_allowed(state: BotState, chat_id: int | None) -> bool:
+    """access.can_use with the cached state."""
+    return access.can_use(
+        chat_id,
+        admin_chat_id=state.config.admin_chat_id,
+        mode=state.mode,
+        env_allowed=state.config.allowed_chat_ids,
+        allowed=state.allowed,
+        blocked=state.blocked,
+    )
 
 
 def _state(context: ContextTypes.DEFAULT_TYPE) -> BotState:
@@ -153,15 +215,6 @@ def provider_for_chat(state: BotState, chat_id: int) -> Provider:
 def provider_display(providers: Mapping[str, Provider], name: str) -> str:
     provider = providers.get(name)
     return provider.display_name if provider else name
-
-
-def is_allowed(config: Config, chat_id: int | None) -> bool:
-    """Empty allow-list means everyone. The admin chat is always allowed."""
-    if not config.allowed_chat_ids:
-        return True
-    if chat_id is None:
-        return False
-    return chat_id in config.allowed_chat_ids or chat_id == config.admin_chat_id
 
 
 # --- pure helpers (tested) --------------------------------------------------------------------
@@ -698,7 +751,14 @@ def movies_messages(
     return split_messages(lines, limit)
 
 
-def help_text() -> str:
+def help_text(
+    overrides: Mapping[str, CommandOverride] | None = None, for_admin: bool = False
+) -> str:
+    """How the bot works, then the command menu as this viewer sees it: current names and
+    descriptions, hidden commands left out, and for the admin the admin commands too."""
+    items = access.menu(overrides or {}, for_admin=for_admin)
+    user_items = [(n, d) for n, d in items if not access.is_admin_command(n)]
+    admin_items = [(n, d) for n, d in items if access.is_admin_command(n)]
     lines = [
         "I'll message you when ticket bookings open for a movie in your city.",
         "",
@@ -719,8 +779,14 @@ def help_text() -> str:
         "until you /remove the watch.",
         "",
         "<b>Commands</b>",
-        *(f"/{name} - {html.escape(desc)}" for name, desc in COMMANDS),
+        *(f"/{name} - {html.escape(desc)}" for name, desc in user_items),
     ]
+    if admin_items:
+        lines += [
+            "",
+            "<b>Admin</b> (only you see these)",
+            *(f"/{name} - {html.escape(desc)}" for name, desc in admin_items),
+        ]
     return "\n".join(lines)
 
 
@@ -732,20 +798,141 @@ def _alerts_in(summary: CycleSummary) -> int:
 # --- access control ---------------------------------------------------------------------------
 
 
+def _parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _recent(value: str | None, window: timedelta, now: datetime | None = None) -> bool:
+    """Whether the ISO timestamp `value` is less than `window` ago."""
+    moment = _parse_iso(value)
+    now = now or datetime.now(timezone.utc)
+    return moment is not None and now - moment < window
+
+
+def user_display(user: UserRecord) -> str:
+    """Plain text (caller escapes): 'Asha (@asha)', 'Asha', '@asha' or the chat id."""
+    name = _truncate(user.name or "", 40)
+    handle = f"@{user.username}" if user.username else ""
+    if name and handle:
+        return f"{name} ({handle})"
+    return name or handle or str(user.chat_id)
+
+
+def _touch(state: BotState, update: Update) -> UserRecord | None:
+    """Record that the chat was seen. Never raises: a database hiccup mustn't block the bot."""
+    chat = update.effective_chat
+    if chat is None or state.store is None:
+        return None
+    try:
+        return state.store.touch_user(chat.id, chat.first_name or chat.title, chat.username)
+    except Exception:
+        log.exception("Could not record chat %s", chat.id)
+        return None
+
+
+def _addressed_elsewhere(first_word: str, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """'/watch@other_bot' in a group is for another bot; CommandHandler ignored those too."""
+    _, sep, target = first_word.partition("@")
+    if not sep:
+        return False
+    try:
+        username = context.bot.username
+    except Exception:  # bot not initialised yet, or no bot at all
+        return False
+    return isinstance(username, str) and bool(username) and target.lower() != username.lower()
+
+
+async def _ask_admin(context: ContextTypes.DEFAULT_TYPE, state: BotState, user: UserRecord) -> None:
+    """Send the admin an access request with [✓ Allow] [✕ Block], and note when it was sent."""
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton("✓ Allow", callback_data=encode_callback(CB_ACCESS_REQUEST, "a", user.chat_id)),
+        InlineKeyboardButton("✕ Block", callback_data=encode_callback(CB_ACCESS_REQUEST, "b", user.chat_id)),
+    ]])
+    try:
+        await context.bot.send_message(
+            chat_id=state.config.admin_chat_id,
+            text=f"{html.escape(user_display(user))} wants to use the bot.",
+            reply_markup=markup,
+        )
+    except Exception:
+        log.warning("Could not send the admin the access request from chat %s", user.chat_id, exc_info=True)
+    try:
+        state.store.mark_access_requested(user.chat_id)
+    except Exception:
+        log.exception("Could not record the access request from chat %s", user.chat_id)
+
+
+async def _deny(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, state: BotState, user: UserRecord | None
+) -> None:
+    chat = update.effective_chat
+    if update.callback_query is not None:
+        await update.callback_query.answer()
+        return
+    msg = update.effective_message
+    if chat is None or msg is None:
+        return
+    if (
+        state.mode == access.ACCESS_PRIVATE
+        and state.config.admin_chat_id is not None
+        and chat.id not in state.blocked
+        and user is not None
+    ):
+        if _recent(user.requested_at, ACCESS_REQUEST_INTERVAL):
+            return  # asked the admin less than a day ago; stay quiet
+        log.warning("Chat %s asked to use the private bot; asking the admin", chat.id)
+        await msg.reply_text(ASKED_ADMIN_TEXT)
+        await _ask_admin(context, state, user)
+        return
+    if chat.id in state.denied_told:
+        return
+    state.denied_told.add(chat.id)
+    log.warning("Denied chat %s (%s)", chat.id, "blocked" if chat.id in state.blocked else "private bot")
+    await msg.reply_text(DENIED_TEXT)
+
+
 async def gate(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Runs before every handler (group -1): records the chat, applies access.can_use, then
+    checks commands and buttons against the admin's restrictions. Uses only cached state."""
     if not isinstance(update, Update):
         return
     state = _state(context)
     chat = update.effective_chat
-    if is_allowed(state.config, chat.id if chat else None):
+    chat_id = chat.id if chat else None
+    user = _touch(state, update)
+    if not chat_allowed(state, chat_id):
+        await _deny(update, context, state, user)
+        raise ApplicationHandlerStop
+    admin = is_admin(state, chat_id)
+
+    query = update.callback_query
+    if query is not None:
+        if not access.callback_allowed(query.data, state.overrides, is_admin=admin):
+            await query.answer(ADMIN_ONLY_BUTTON_TEXT)
+            raise ApplicationHandlerStop
         return
-    if update.callback_query:
-        await update.callback_query.answer()
-    elif chat and update.effective_message and chat.id not in state.denied_told:
-        state.denied_told.add(chat.id)
-        log.warning("Denied chat %s (not in ALLOWED_CHAT_IDS)", chat.id)
-        await update.effective_message.reply_text(DENIED_TEXT)
-    raise ApplicationHandlerStop
+
+    if not COMMAND_FILTER.check_update(update):
+        return
+    msg = update.effective_message
+    first = msg.text.split()[0]
+    if _addressed_elsewhere(first, context):
+        return
+    canonical = access.resolve_command(first, state.overrides)
+    if canonical is None:
+        await msg.reply_text(UNKNOWN_COMMAND_TEXT)
+        raise ApplicationHandlerStop
+    if not access.command_allowed(canonical, state.overrides, is_admin=admin):
+        await msg.reply_text(ADMIN_ONLY_TEXT)
+        raise ApplicationHandlerStop
+    if context.chat_data is not None:
+        context.chat_data[COMMAND_KEY] = (update.update_id, canonical)
 
 
 # --- commands ---------------------------------------------------------------------------------
@@ -756,11 +943,14 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     who = (user.username or user.first_name) if user else (chat.username or chat.title or "")
     log.info("chat %s (%s) started the bot", chat.id, who)
-    await update.effective_message.reply_text(help_text())
+    await cmd_help(update, context)
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(help_text())
+    state = _state(context)
+    text = help_text(state.overrides, for_admin=is_admin(state, update.effective_chat.id))
+    for part in split_messages(text.split("\n")):
+        await update.effective_message.reply_text(part)
 
 
 def _query_arg(context: ContextTypes.DEFAULT_TYPE) -> str:
@@ -1390,6 +1580,653 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
             log.debug("Could not send error reply", exc_info=True)
 
 
+# --- admin ------------------------------------------------------------------------------------
+
+STATUS_LABELS = {
+    access.USER_ALLOWED: "✅ allowed",
+    access.USER_BLOCKED: "⛔ blocked",
+    access.USER_UNKNOWN: "❔ unknown",
+}
+MODE_TEXT = {
+    access.ACCESS_OPEN: "open: anyone can use the bot, except chats you blocked",
+    access.ACCESS_PRIVATE: "private: only you, ALLOWED_CHAT_IDS and chats you allowed",
+}
+# CB_USERS actions; for USERS_PAGE the number is a page, otherwise an index into the list
+USER_ACTIONS = {"a": access.USER_ALLOWED, "b": access.USER_BLOCKED, "r": access.USER_UNKNOWN}
+USERS_PAGE = "p"
+# CB_COMMANDS actions; the number is an index into access.USER_COMMANDS (unused for reset all)
+CMD_HIDE, CMD_ADMIN_ONLY, CMD_RESET, CMD_RESET_ALL = "h", "a", "r", "x"
+# CB_SETTINGS
+SETTING_DEFAULT = "d"  # as:<setting index>:d, use the .env value again
+SETTING_MODE = "mode"  # as:mode:<o|p>
+MODE_CODES = {"o": access.ACCESS_OPEN, "p": access.ACCESS_PRIVATE}
+SETTING_ICONS = ("🔄", "⏱")  # per access.SETTINGS entry, on its line and its buttons
+CHAT_ID_RE = re.compile(r"^-?\d{1,16}$")  # Telegram ids fit in 52 bits
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def _minutes_text(minutes: float) -> str:
+    return f"{minutes:g} min"
+
+
+def setting_value(state: BotState, spec: access.SettingSpec) -> tuple[float, bool]:
+    """Effective minutes for a setting, and True when they come from /settings (not .env)."""
+    default = float(getattr(state.config, spec.key))
+    stored = state.store.get_setting(spec.key) if state.store is not None else None
+    value = access.effective_minutes(spec, stored, default)
+    # With a NaN default, only a usable stored value compares equal (NaN != anything).
+    return value, access.effective_minutes(spec, stored, math.nan) == value
+
+
+def _job_for(spec: access.SettingSpec) -> tuple[str, Callable[..., Any], float]:
+    """(job name, job callback, first-run delay after a change) for an interval setting."""
+    if spec.key == access.WINDOW_INTERVAL.key:
+        return WINDOW_JOB, window_job, CHANGED_WINDOW_DELAY_SECONDS
+    return POLL_JOB, poll_job, CHANGED_POLL_DELAY_SECONDS
+
+
+def apply_setting(
+    job_queue: Any, state: BotState, spec: access.SettingSpec, first: float | None = None
+) -> float:
+    """Reschedule the setting's repeating job at its effective interval (and, for the window
+    setting, tell the poller). Returns the minutes now in effect."""
+    minutes, _ = setting_value(state, spec)
+    name, callback, delay = _job_for(spec)
+    if job_queue is not None:
+        for job in job_queue.get_jobs_by_name(name):
+            job.schedule_removal()
+        job_queue.run_repeating(
+            callback, interval=minutes * 60, first=delay if first is None else first, name=name
+        )
+    if spec.key == access.WINDOW_INTERVAL.key and state.poller is not None:
+        state.poller.window_interval = minutes * 60
+    return minutes
+
+
+async def refresh_menus(bot: Any, state: BotState) -> None:
+    """Telegram's command menus: the user menu for everyone, the admin's own in their chat."""
+    def commands(for_admin: bool) -> list[BotCommand]:
+        return [BotCommand(n, d) for n, d in access.menu(state.overrides, for_admin=for_admin)]
+
+    try:
+        await bot.set_my_commands(commands=commands(False), scope=BotCommandScopeDefault())
+        if state.config.admin_chat_id is not None:
+            await bot.set_my_commands(
+                commands=commands(True), scope=BotCommandScopeChat(state.config.admin_chat_id)
+            )
+    except Exception:
+        log.warning("Could not register the command menu", exc_info=True)
+
+
+async def _admin_state(update: Update, context: ContextTypes.DEFAULT_TYPE) -> BotState | None:
+    """The state if this is the admin's chat; otherwise refuse and return None. gate already
+    refuses non-admins, so this only backs it up."""
+    state = _state(context)
+    if is_admin(state, update.effective_chat.id):
+        return state
+    if update.callback_query is not None:
+        await update.callback_query.answer(ADMIN_ONLY_BUTTON_TEXT)
+    else:
+        await update.effective_message.reply_text(ADMIN_ONLY_TEXT)
+    return None
+
+
+def _admin_pick(data: str | None, kind: str) -> tuple[str, int, str] | None:
+    """'<kind>:<token>:<number>:<action>' -> (token, number, action), or None if malformed."""
+    decoded = decode_callback(data)
+    if decoded is None or decoded[0] != kind:
+        return None
+    parts = decoded[1]
+    if len(parts) != 3 or not parts[0] or not parts[1].isdigit():
+        return None
+    return parts[0], int(parts[1]), parts[2]
+
+
+def _head(head: str) -> list[str]:
+    return [head, ""] if head else []
+
+
+# /admin
+
+def admin_overview(state: BotState) -> str:
+    store = _require_store(state)
+    others = [u for u in store.list_users() if not is_admin(state, u.chat_id)]
+    counts = {status: sum(u.status == status for u in others) for status in access.USER_STATUSES}
+    now = datetime.now(timezone.utc)
+    waiting = sum(
+        u.status == access.USER_UNKNOWN and _recent(u.requested_at, PENDING_REQUEST_WINDOW, now)
+        for u in others
+    )
+    edited = sum(1 for name in state.overrides if access.user_command(name))
+    lines = [
+        "<b>Admin</b>",
+        f"Access: {MODE_TEXT[state.mode]}.",
+        f"Users: {len(others)} ({counts[access.USER_ALLOWED]} allowed, "
+        f"{counts[access.USER_BLOCKED]} blocked, {counts[access.USER_UNKNOWN]} unknown); "
+        f"{_plural(waiting, 'access request', 'access requests')} in the last 7 days.",
+    ]
+    for icon, spec in zip(SETTING_ICONS, access.SETTINGS):
+        value, here = setting_value(state, spec)
+        lines.append(f"{icon} {spec.label}: {_minutes_text(value)} ({'set here' if here else 'from .env'})")
+    lines += [
+        f"Edited commands: {edited}.",
+        "",
+        "/users - list users, allow or block them",
+        "/access - make the bot open or private",
+        "/commands - rename, describe, hide or restrict commands",
+        "/settings - how often I check",
+    ]
+    return "\n".join(lines)
+
+
+def _require_store(state: BotState) -> Store:
+    if state.store is None:
+        raise RuntimeError("Store not initialised")
+    return state.store
+
+
+async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    state = await _admin_state(update, context)
+    if state is not None:
+        await update.effective_message.reply_text(admin_overview(state))
+
+
+# /users
+
+def user_line(state: BotState, number: int, user: UserRecord) -> str:
+    """Two lines for the admin's /users list, chat id included (only the admin sees this)."""
+    name = f"<b>{html.escape(_truncate(user.name or '(no name)', 40))}</b>"
+    if user.username:
+        name += f" (@{html.escape(user.username)})"
+    if is_admin(state, user.chat_id):
+        status = "👑 admin"
+    else:
+        status = STATUS_LABELS.get(user.status, html.escape(user.status))
+        if user.chat_id in state.config.allowed_chat_ids and user.status != access.USER_BLOCKED:
+            status += " (in ALLOWED_CHAT_IDS)"
+    seen = html.escape(format_iso_date(user.last_seen, with_weekday=False, with_year=True))
+    return (
+        f"{number}. {name} · {status}\n"
+        f"    {_plural(user.active_watches, 'watch', 'watches')} · last seen {seen} · "
+        f"<code>{user.chat_id}</code>"
+    )
+
+
+def users_view(
+    state: BotState, chat_data: MutableMapping[str, Any], page: int = 0, head: str = ""
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    """One page of /users, with [Allow] [Block] [Reset] per user and ‹ Prev / Next › buttons."""
+    users = _require_store(state).list_users()
+    pages = max(1, math.ceil(len(users) / USERS_PER_PAGE))
+    page = min(max(page, 0), pages - 1)
+    token = put_pending(chat_data, CB_USERS, [u.chat_id for u in users], page=page)
+    title = f"<b>Users</b> ({len(users)})" + (f" · page {page + 1} of {pages}" if pages > 1 else "")
+    lines = [*_head(head), title, f"Access: {MODE_TEXT[state.mode]}.", ""]
+    keyboard: list[list[InlineKeyboardButton]] = []
+    start = page * USERS_PER_PAGE
+    for i, user in enumerate(users[start : start + USERS_PER_PAGE], start):
+        lines.append(user_line(state, i + 1, user))
+        if is_admin(state, user.chat_id):
+            continue
+
+        def button(label: str, action: str, status: str | None = None) -> InlineKeyboardButton:
+            tick = "✓ " if status is not None and user.status == status else ""
+            return InlineKeyboardButton(tick + label, callback_data=encode_callback(CB_USERS, token, i, action))
+
+        keyboard.append([
+            button(f"{i + 1}. Allow", "a", access.USER_ALLOWED),
+            button("Block", "b", access.USER_BLOCKED),
+            button("Reset", "r"),
+        ])
+    if not users:
+        lines.append("Nobody has used the bot yet.")
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("‹ Prev", callback_data=encode_callback(CB_USERS, token, page - 1, USERS_PAGE)))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton("Next ›", callback_data=encode_callback(CB_USERS, token, page + 1, USERS_PAGE)))
+    if nav:
+        keyboard.append(nav)
+    lines += ["", "Reset forgets your choice: the user is then treated by the access mode."]
+    return "\n".join(lines), InlineKeyboardMarkup(keyboard) if keyboard else None
+
+
+async def cmd_users(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    state = await _admin_state(update, context)
+    if state is not None:
+        text, markup = users_view(state, context.chat_data)
+        await update.effective_message.reply_text(text, reply_markup=markup)
+
+
+async def on_users_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    state = await _admin_state(update, context)
+    if state is None:
+        return
+    pick = _admin_pick(query.data, CB_USERS)
+    entry = get_pending(context.chat_data, CB_USERS, pick[0]) if pick else None
+    valid = entry is not None and (
+        pick[2] == USERS_PAGE or (pick[2] in USER_ACTIONS and pick[1] < len(entry["items"]))
+    )
+    await query.answer()
+    if not valid:
+        await _edit(query, *users_view(state, context.chat_data, 0, LIST_EXPIRED_TEXT))
+        return
+    token, number, action = pick
+    drop_pending(context.chat_data, token)
+    if action == USERS_PAGE:
+        await _edit(query, *users_view(state, context.chat_data, number))
+        return
+    chat_id = entry["items"][number]
+    if is_admin(state, chat_id):
+        head = "That's you; the admin always has access."
+    else:
+        record = _require_store(state).set_user_status(chat_id, USER_ACTIONS[action])
+        reload_access(state)
+        head = f"{html.escape(user_display(record))}: {STATUS_LABELS[record.status]}."
+    await _edit(query, *users_view(state, context.chat_data, entry["page"], head))
+
+
+# /allow, /deny
+
+async def _set_status_command(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, status: str, command: str, done: str
+) -> None:
+    state = await _admin_state(update, context)
+    if state is None:
+        return
+    msg = update.effective_message
+    args = context.args or []
+    if len(args) != 1 or not CHAT_ID_RE.match(args[0]):
+        await msg.reply_text(
+            f"Use /{command} <i>chat id</i>, e.g. /{command} 123456789. /users shows each chat id."
+        )
+        return
+    chat_id = int(args[0])
+    if is_admin(state, chat_id):
+        await msg.reply_text("That's your own chat id; the admin always has access.")
+        return
+    record = _require_store(state).set_user_status(chat_id, status)
+    reload_access(state)
+    who = f"<code>{chat_id}</code>"
+    if record.name or record.username:
+        who = f"{html.escape(user_display(record))} ({who})"
+    await msg.reply_text(f"{done} {who}.")
+
+
+async def cmd_allow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_status_command(update, context, access.USER_ALLOWED, "allow", "Allowed")
+
+
+async def cmd_deny(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_status_command(update, context, access.USER_BLOCKED, "deny", "Blocked")
+
+
+async def on_access_request(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """[✓ Allow] [✕ Block] under an access request: ar:<a|b>:<chat_id>."""
+    query = update.callback_query
+    state = await _admin_state(update, context)
+    if state is None:
+        return
+    decoded = decode_callback(query.data)
+    parts = decoded[1] if decoded else []
+    await query.answer()
+    if len(parts) != 2 or parts[0] not in ("a", "b") or not CHAT_ID_RE.match(parts[1]):
+        await _edit(query, STALE_BUTTON_TEXT)
+        return
+    chat_id = int(parts[1])
+    if is_admin(state, chat_id):
+        await _edit(query, "That's you; the admin always has access.")
+        return
+    allow = parts[0] == "a"
+    record = _require_store(state).set_user_status(
+        chat_id, access.USER_ALLOWED if allow else access.USER_BLOCKED
+    )
+    reload_access(state)
+    who = html.escape(user_display(record))
+    if allow:
+        await _edit(query, f"Allowed {who}. /users lists everyone.")
+        try:
+            await context.bot.send_message(chat_id=chat_id, text=LET_IN_TEXT)
+        except Exception:
+            log.warning("Could not tell chat %s it was let in", chat_id, exc_info=True)
+    else:
+        await _edit(query, f"Blocked {who}. You can change that in /users.")
+
+
+# /access
+
+def access_view(state: BotState, head: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    lines = [
+        *_head(head),
+        f"<b>Access</b>: {MODE_TEXT[state.mode]}.",
+        "",
+        "In private mode, anyone else who writes to the bot is told it's private, and you get "
+        "a message with [✓ Allow] [✕ Block] (at most once a day per chat). /users lists everyone.",
+    ]
+    def button(code: str, label: str) -> InlineKeyboardButton:
+        tick = "✓ " if MODE_CODES[code] == state.mode else ""
+        return InlineKeyboardButton(tick + label, callback_data=encode_callback(CB_SETTINGS, SETTING_MODE, code))
+
+    return "\n".join(lines), InlineKeyboardMarkup([[button("o", "Open"), button("p", "Private")]])
+
+
+def set_access_mode(state: BotState, mode: str) -> str:
+    """Store the mode. Going from open to private allows every 'unknown' chat that has used
+    the bot, so nobody already using it is locked out by surprise. Returns the reply."""
+    store = _require_store(state)
+    old = state.mode
+    if mode == old:
+        return f"The bot is already {mode}."
+    store.set_setting(access.ACCESS_MODE_KEY, mode)
+    allowed = 0
+    if old == access.ACCESS_OPEN and mode == access.ACCESS_PRIVATE:
+        for user in store.list_users():
+            if user.status == access.USER_UNKNOWN and not is_admin(state, user.chat_id):
+                store.set_user_status(user.chat_id, access.USER_ALLOWED)
+                allowed += 1
+    reload_access(state)
+    if mode == access.ACCESS_PRIVATE:
+        users = _plural(allowed, "existing user was", "existing users were")
+        return f"The bot is now private. {users} allowed; block anyone with /users."
+    return "The bot is now open: anyone can use it, except chats you blocked."
+
+
+async def cmd_access(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    state = await _admin_state(update, context)
+    if state is None:
+        return
+    msg = update.effective_message
+    args = [a.lower() for a in context.args or []]
+    if not args:
+        text, markup = access_view(state)
+        await msg.reply_text(text, reply_markup=markup)
+    elif len(args) == 1 and args[0] in (access.ACCESS_OPEN, access.ACCESS_PRIVATE):
+        await msg.reply_text(set_access_mode(state, args[0]))
+    else:
+        await msg.reply_text("Use /access open or /access private (or just /access).")
+
+
+# /commands, /rename, /describe
+
+def commands_view(
+    state: BotState, chat_data: MutableMapping[str, Any], head: str = ""
+) -> tuple[str, InlineKeyboardMarkup]:
+    ov = state.overrides
+    token = put_pending(chat_data, CB_COMMANDS, [spec.name for spec in access.USER_COMMANDS])
+    lines = [*_head(head), "<b>Commands</b> (what users see in the menu and /help)"]
+    keyboard: list[list[InlineKeyboardButton]] = []
+    for i, spec in enumerate(access.USER_COMMANDS):
+        shown = access.command_name(spec.name, ov)
+        hidden = access.is_hidden(spec.name, ov)
+        restricted = access.is_admin_only(spec.name, ov)
+        name = f"/{shown}" + (f" (/{spec.name})" if shown != spec.name else "")
+        flags = (["hidden"] if hidden else []) + (["🔒 admin only"] if restricted else [])
+        line = f"{i + 1}. {name} - {html.escape(access.command_description(spec.name, ov))}"
+        lines.append(line + (f" · {', '.join(flags)}" if flags else ""))
+        labels: list[tuple[str, str]] = []
+        if spec.restrictable:
+            labels += [
+                ("Show" if hidden else "Hide", CMD_HIDE),
+                ("Everyone" if restricted else "🔒 Admin only", CMD_ADMIN_ONLY),
+            ]
+        labels.append(("Reset", CMD_RESET))
+        keyboard.append([
+            InlineKeyboardButton(
+                (f"{i + 1}. " if j == 0 else "") + label,
+                callback_data=encode_callback(CB_COMMANDS, token, i, action),
+            )
+            for j, (label, action) in enumerate(labels)
+        ])
+    keyboard.append([InlineKeyboardButton("Reset all", callback_data=encode_callback(CB_COMMANDS, token, 0, CMD_RESET_ALL))])
+    lines += [
+        "",
+        "/rename <i>command</i> <i>new name</i> renames one, e.g. /rename watch follow; the old "
+        "name keeps working. /describe <i>command</i> <i>text</i> changes its menu text. Use "
+        "<i>reset</i> as the name or text to undo.",
+        "Hidden commands are left out of menus and /help but still work when typed. "
+        "🔒 Admin-only commands and their buttons work only for you.",
+    ]
+    return "\n".join(lines), InlineKeyboardMarkup(keyboard)
+
+
+async def _commands_changed(context: ContextTypes.DEFAULT_TYPE, state: BotState) -> None:
+    reload_access(state)
+    await refresh_menus(context.bot, state)
+
+
+async def cmd_commands(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    state = await _admin_state(update, context)
+    if state is not None:
+        text, markup = commands_view(state, context.chat_data)
+        await update.effective_message.reply_text(text, reply_markup=markup)
+
+
+async def on_commands_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    state = await _admin_state(update, context)
+    if state is None:
+        return
+    pick = _admin_pick(query.data, CB_COMMANDS)
+    entry = get_pending(context.chat_data, CB_COMMANDS, pick[0]) if pick else None
+    await query.answer()
+    actions = (CMD_HIDE, CMD_ADMIN_ONLY, CMD_RESET, CMD_RESET_ALL)
+    if entry is None or pick[2] not in actions or pick[1] >= len(entry["items"]):
+        await _edit(query, *commands_view(state, context.chat_data, LIST_EXPIRED_TEXT))
+        return
+    token, index, action = pick
+    drop_pending(context.chat_data, token)
+    store = _require_store(state)
+    name = entry["items"][index]
+    spec = access.user_command(name)
+    if spec is None:
+        await _edit(query, *commands_view(state, context.chat_data, LIST_EXPIRED_TEXT))
+        return
+    ov = state.overrides.get(name) or CommandOverride(name)
+    shown = access.command_name(name, state.overrides)
+    if action in (CMD_HIDE, CMD_ADMIN_ONLY) and not spec.restrictable:
+        head = f"/{shown} can't be hidden or restricted."
+    elif action == CMD_HIDE:
+        store.set_command_override(dataclasses.replace(ov, hidden=not ov.hidden))
+        head = (
+            f"/{shown} is back in the menu." if ov.hidden
+            else f"/{shown} is hidden from menus and /help. It still works when typed."
+        )
+    elif action == CMD_ADMIN_ONLY:
+        store.set_command_override(dataclasses.replace(ov, admin_only=not ov.admin_only))
+        head = f"/{shown} is open to everyone again." if ov.admin_only else f"/{shown} is now only for you."
+    elif action == CMD_RESET:
+        store.clear_command_overrides(name)
+        head = f"/{name} is back to how it was built."
+    else:
+        count = store.clear_command_overrides(None)
+        head = f"Every command is back to how it was built ({_plural(count, 'edit', 'edits')} undone)."
+    await _commands_changed(context, state)
+    await _edit(query, *commands_view(state, context.chat_data, head))
+
+
+def _user_command_arg(typed: str, overrides: Mapping[str, CommandOverride]) -> str:
+    """The canonical user command for a name typed as its canonical name or current alias.
+    Raises ValueError with a message fit to show the admin."""
+    canonical = access.resolve_command(typed, overrides)
+    if canonical is None:
+        raise ValueError(f"I don't know /{typed.lstrip('/')}. /commands lists them.")
+    if access.user_command(canonical) is None:
+        raise ValueError(f"/{canonical} can't be changed.")
+    return canonical
+
+
+async def cmd_rename(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    state = await _admin_state(update, context)
+    if state is None:
+        return
+    msg = update.effective_message
+    args = context.args or []
+    if len(args) != 2:
+        await msg.reply_text(
+            "Use /rename <i>command</i> <i>new name</i>, e.g. /rename watch follow. "
+            "/rename follow reset goes back to /watch."
+        )
+        return
+    try:
+        canonical = _user_command_arg(args[0], state.overrides)
+        alias = None if args[1].lower() == "reset" else access.validate_alias(canonical, args[1], state.overrides)
+    except ValueError as exc:
+        await msg.reply_text(html.escape(str(exc), quote=False))
+        return
+    ov = state.overrides.get(canonical) or CommandOverride(canonical)
+    try:
+        _require_store(state).set_command_override(dataclasses.replace(ov, alias=alias))
+    except sqlite3.IntegrityError:
+        await msg.reply_text(f"/{alias} is already taken.")
+        return
+    await _commands_changed(context, state)
+    if alias:
+        await msg.reply_text(f"Users now see /{alias}; /{canonical} still works too.")
+    else:
+        await msg.reply_text(f"/{canonical} has its original name again.")
+
+
+async def cmd_describe(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    state = await _admin_state(update, context)
+    if state is None:
+        return
+    msg = update.effective_message
+    args = context.args or []
+    if len(args) < 2:
+        await msg.reply_text(
+            "Use /describe <i>command</i> <i>menu text</i>, e.g. /describe watch Get an alert "
+            "for a movie. /describe watch reset restores the original text."
+        )
+        return
+    text = " ".join(args[1:])
+    try:
+        canonical = _user_command_arg(args[0], state.overrides)
+        desc = None if text.lower() == "reset" else access.validate_description(text)
+    except ValueError as exc:
+        await msg.reply_text(html.escape(str(exc), quote=False))
+        return
+    ov = state.overrides.get(canonical) or CommandOverride(canonical)
+    _require_store(state).set_command_override(dataclasses.replace(ov, description=desc))
+    await _commands_changed(context, state)
+    shown = access.command_name(canonical, state.overrides)
+    now = html.escape(access.command_description(canonical, state.overrides))
+    if desc:
+        await msg.reply_text(f"/{shown} now reads: {now}")
+    else:
+        await msg.reply_text(f"/{shown} has its original text again: {now}")
+
+
+# /settings
+
+def settings_view(state: BotState, head: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    lines = [*_head(head), "<b>Settings</b>"]
+    keyboard: list[list[InlineKeyboardButton]] = []
+    for i, (icon, spec) in enumerate(zip(SETTING_ICONS, access.SETTINGS)):
+        value, here = setting_value(state, spec)
+        default = float(getattr(state.config, spec.key))
+        source = f"set here; .env says {_minutes_text(default)}" if here else "from .env"
+        lines.append(f"{icon} <b>{spec.label}</b>: {_minutes_text(value)} ({source})")
+        buttons = [
+            InlineKeyboardButton(
+                f"{icon} {'✓ ' if here and choice == value else ''}{choice} min",
+                callback_data=encode_callback(CB_SETTINGS, i, j),
+            )
+            for j, choice in enumerate(spec.choices)
+        ]
+        keyboard += [buttons[k : k + 3] for k in range(0, len(buttons), 3)]
+        keyboard.append([InlineKeyboardButton(
+            f"{icon} {'' if here else '✓ '}Use .env value ({_minutes_text(default)})",
+            callback_data=encode_callback(CB_SETTINGS, i, SETTING_DEFAULT),
+        )])
+    lines += [
+        "",
+        "Changes apply right away, no restart needed. Checking more often makes it more likely "
+        "that BookMyShow blocks the bot.",
+    ]
+    return "\n".join(lines), InlineKeyboardMarkup(keyboard)
+
+
+async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    state = await _admin_state(update, context)
+    if state is not None:
+        text, markup = settings_view(state)
+        await update.effective_message.reply_text(text, reply_markup=markup)
+
+
+async def on_settings_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """as:<setting index>:<choice index|d> from /settings, as:mode:<o|p> from /access."""
+    query = update.callback_query
+    state = await _admin_state(update, context)
+    if state is None:
+        return
+    decoded = decode_callback(query.data)
+    parts = decoded[1] if decoded else []
+    await query.answer()
+    if len(parts) == 2 and parts[0] == SETTING_MODE and parts[1] in MODE_CODES:
+        await _edit(query, *access_view(state, set_access_mode(state, MODE_CODES[parts[1]])))
+        return
+    spec = None
+    if len(parts) == 2 and parts[0].isdigit() and int(parts[0]) < len(access.SETTINGS):
+        spec = access.SETTINGS[int(parts[0])]
+        if parts[1] == SETTING_DEFAULT:
+            value = None
+        elif parts[1].isdigit() and int(parts[1]) < len(spec.choices):
+            value = str(spec.choices[int(parts[1])])
+        else:
+            spec = None
+    if spec is None:
+        await _edit(query, *settings_view(state, STALE_BUTTON_TEXT))
+        return
+    _require_store(state).set_setting(spec.key, value)
+    minutes = apply_setting(context.job_queue, state, spec)
+    head = f"Saved: {spec.label.lower()} {_minutes_text(minutes)}. Applied now."
+    await _edit(query, *settings_view(state, head))
+
+
+# --- dispatch ---------------------------------------------------------------------------------
+
+COMMAND_HANDLERS: dict[str, Callable[[Update, ContextTypes.DEFAULT_TYPE], Awaitable[None]]] = {
+    access.START: cmd_start,
+    "help": cmd_help,
+    "city": cmd_city,
+    "watch": cmd_watch,
+    "list": cmd_list,
+    "remove": cmd_remove,
+    "addtheatre": cmd_addtheatre,
+    "theatres": cmd_theatres,
+    "cinemas": cmd_cinemas,
+    "movies": cmd_movies,
+    "check": cmd_check,
+    "admin": cmd_admin,
+    "users": cmd_users,
+    "allow": cmd_allow,
+    "deny": cmd_deny,
+    "access": cmd_access,
+    "commands": cmd_commands,
+    "rename": cmd_rename,
+    "describe": cmd_describe,
+    "settings": cmd_settings,
+}
+
+
+async def dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Every command message: run the handler for the canonical name gate resolved, so aliases
+    work without registering handlers. context.args is the words after the command, as
+    CommandHandler gave it."""
+    pending = context.chat_data.pop(COMMAND_KEY, None) if context.chat_data is not None else None
+    if not pending or pending[0] != update.update_id:
+        return  # gate didn't approve this update (e.g. a command for another bot)
+    handler = COMMAND_HANDLERS.get(pending[1])
+    if handler is None:
+        return
+    context.args = update.effective_message.text.split()[1:]
+    await handler(update, context)
+
+
 # --- poller wiring ----------------------------------------------------------------------------
 
 
@@ -1425,6 +2262,7 @@ async def window_job(context: ContextTypes.DEFAULT_TYPE) -> None:
 async def post_init(application: Application) -> None:
     state: BotState = application.bot_data["state"]
     state.store = Store(state.config.db_path)
+    reload_access(state)
     state.providers = build_providers()
     bot = application.bot
 
@@ -1443,18 +2281,23 @@ async def post_init(application: Application) -> None:
             return
         await bot.send_message(state.config.admin_chat_id, text)
 
+    window_minutes, _ = setting_value(state, access.WINDOW_INTERVAL)
     state.poller = Poller(
         state.store, state.providers, notify, admin_alert,
-        window_interval=state.config.window_check_minutes * 60,
+        window_interval=window_minutes * 60,
+        # Blocked chats, and in private mode chats nobody allowed, get no alerts. Their
+        # watches are kept.
+        can_notify=lambda chat_id: chat_allowed(state, chat_id),
     )
-    try:
-        await bot.set_my_commands([BotCommand(n, d) for n, d in COMMANDS])
-    except Exception:
-        log.warning("Could not register the command menu", exc_info=True)
+    # build_app scheduled the jobs with the .env values; now the stored settings are readable.
+    poll_minutes = apply_setting(application.job_queue, state, access.POLL_INTERVAL, FIRST_POLL_DELAY_SECONDS)
+    window_minutes = apply_setting(
+        application.job_queue, state, access.WINDOW_INTERVAL, FIRST_WINDOW_DELAY_SECONDS
+    )
+    await refresh_menus(bot, state)
     log.info(
-        "Providers: %s; polling every %.1f min, show-time checks every %.1f min",
-        ", ".join(state.providers), state.config.poll_interval_minutes,
-        state.config.window_check_minutes,
+        "Providers: %s; polling every %g min, show-time checks every %g min; access %s",
+        ", ".join(state.providers), poll_minutes, window_minutes, state.mode,
     )
 
 
@@ -1491,43 +2334,31 @@ def build_app(config: Config) -> Application:
         .post_shutdown(post_shutdown)
         .build()
     )
-    application.bot_data["state"] = BotState(config)
+    state = BotState(config)
+    application.bot_data["state"] = state
+    if config.admin_chat_id is None:
+        log.warning(NO_ADMIN_WARNING)
 
     application.add_handler(TypeHandler(Update, gate), group=-1)
-    application.add_handler(CommandHandler("start", cmd_start))
-    application.add_handler(CommandHandler("help", cmd_help))
-    application.add_handler(CommandHandler("city", cmd_city))
-    application.add_handler(CommandHandler("watch", cmd_watch))
-    application.add_handler(CommandHandler("list", cmd_list))
-    application.add_handler(CommandHandler("remove", cmd_remove))
-    application.add_handler(CommandHandler("check", cmd_check))
-    application.add_handler(CommandHandler("addtheatre", cmd_addtheatre))
-    application.add_handler(CommandHandler("theatres", cmd_theatres))
-    application.add_handler(CommandHandler("cinemas", cmd_cinemas))
-    application.add_handler(CommandHandler("movies", cmd_movies))
+    application.add_handler(MessageHandler(COMMAND_FILTER, dispatch))
     application.add_handler(CallbackQueryHandler(on_city_pick, pattern=f"^{CB_CITY}:"))
     application.add_handler(CallbackQueryHandler(on_watch_pick, pattern=f"^{CB_WATCH}:"))
     application.add_handler(CallbackQueryHandler(on_remove_pick, pattern=f"^{CB_REMOVE}:"))
     application.add_handler(CallbackQueryHandler(on_theatre_pick, pattern=f"^{CB_THEATRE}:"))
     application.add_handler(CallbackQueryHandler(on_rule, pattern=f"^{CB_RULE}:"))
     application.add_handler(CallbackQueryHandler(on_movie_budget, pattern=f"^{CB_MOVIE_BUDGET}:"))
+    application.add_handler(CallbackQueryHandler(on_users_button, pattern=f"^{CB_USERS}:"))
+    application.add_handler(CallbackQueryHandler(on_commands_button, pattern=f"^{CB_COMMANDS}:"))
+    application.add_handler(CallbackQueryHandler(on_settings_button, pattern=f"^{CB_SETTINGS}:"))
+    application.add_handler(CallbackQueryHandler(on_access_request, pattern=f"^{CB_ACCESS_REQUEST}:"))
     application.add_handler(CallbackQueryHandler(on_stale_callback))
     application.add_error_handler(on_error)
 
     if application.job_queue is None:
         raise SystemExit("python-telegram-bot[job-queue] is required for polling")
-    application.job_queue.run_repeating(
-        poll_job,
-        interval=config.poll_interval_minutes * 60,
-        first=FIRST_POLL_DELAY_SECONDS,
-        name="booking-poller",
-    )
-    application.job_queue.run_repeating(
-        window_job,
-        interval=config.window_check_minutes * 60,
-        first=FIRST_WINDOW_DELAY_SECONDS,
-        name="show-time-poller",
-    )
+    # The .env intervals for now; post_init reschedules with the admin's /settings values.
+    apply_setting(application.job_queue, state, access.POLL_INTERVAL, FIRST_POLL_DELAY_SECONDS)
+    apply_setting(application.job_queue, state, access.WINDOW_INTERVAL, FIRST_WINDOW_DELAY_SECONDS)
     return application
 
 

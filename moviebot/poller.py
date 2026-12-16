@@ -71,6 +71,10 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _always_true(chat_id: int) -> bool:
+    return True
+
+
 # --- time helpers -----------------------------------------------------------------------------
 
 
@@ -644,6 +648,9 @@ class Poller:
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     window_interval: float = DEFAULT_WINDOW_INTERVAL  # seconds between run_window_once calls
     clock: Callable[[], datetime] = _utc_now  # aware "now"
+    # Whether a chat may get alerts (the admin can block chats or make the bot private).
+    # The main cycle and window pass skip other chats' watches; check_now doesn't use it.
+    can_notify: Callable[[int], bool] = _always_true
 
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
     _window_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
@@ -704,6 +711,7 @@ class Poller:
         self._prune({_target_key(t) for t in targets})
 
         per_provider: dict[str, _ProviderCycle] = {}
+        allowed = self._chat_filter()
         first_call = True
         for target in targets:
             provider = self.providers.get(target.provider)
@@ -714,12 +722,24 @@ class Poller:
                 )
                 summary.skipped += 1
                 continue
+            try:
+                prepared = self._prepare_target(target, allowed)
+            except Exception:
+                log.exception("Unexpected error handling target %r", target)
+                summary.errors += 1
+                continue
+            if prepared is None:
+                log.debug(
+                    "Skipping %r in %s: every watching chat is blocked",
+                    target.movie.title, target.city.name,
+                )
+                continue
             if not first_call:
                 await self._polite_pause()
             first_call = False
             stats = per_provider.setdefault(target.provider, _ProviderCycle())
             try:
-                await self._check_target(target, provider, summary, stats)
+                await self._check_target(*prepared, provider, summary, stats, allowed)
             except Exception:  # never let one target kill the cycle
                 log.exception("Unexpected error handling target %r", target)
                 summary.errors += 1
@@ -739,10 +759,47 @@ class Poller:
         if high > 0:
             await self.sleep(random.uniform(low, high))
 
-    async def _check_target(
-        self, target: Target, provider: Provider, summary: CycleSummary, stats: _ProviderCycle
-    ) -> None:
+    def _chat_filter(self) -> Callable[[int], bool]:
+        """can_notify for one pass: asked at most once per chat; an exception counts as False."""
+        answers: dict[int, bool] = {}
+
+        def allowed(chat_id: int) -> bool:
+            if chat_id not in answers:
+                try:
+                    answers[chat_id] = bool(self.can_notify(chat_id))
+                except Exception:
+                    log.warning("can_notify failed for chat %s; skipping it this pass",
+                                chat_id, exc_info=True)
+                    answers[chat_id] = False
+            return answers[chat_id]
+
+        return allowed
+
+    def _prepare_target(
+        self, target: Target, allowed: Callable[[int], bool]
+    ) -> tuple[Target, Rules, dict[int, set[tuple[str, str]]]] | None:
+        """(target, rules, sent) as this pass checks it, or None to skip the target.
+
+        Watches of chats that fail `allowed` are left out of the rules, and theatres only they
+        favour are left out of target.theatres. None when every loaded watch was left out."""
         rules, sent = self._load_rules(target.watch_ids)
+        kept = [(w, favs) for w, favs in rules if allowed(w.chat_id)]
+        if len(kept) == len(rules):
+            return target, rules, sent
+        if not kept:
+            return None
+        wanted = {f.theatre.code for _, favs in kept for f in favs}
+        unwanted = {
+            f.theatre.code for w, favs in rules if not allowed(w.chat_id) for f in favs
+        } - wanted
+        theatres = tuple(c for c in target.theatres if c not in unwanted)
+        return replace(target, theatres=theatres), kept, sent
+
+    async def _check_target(
+        self, target: Target, rules: Rules, sent: Mapping[int, Collection[tuple[str, str]]],
+        provider: Provider, summary: CycleSummary, stats: _ProviderCycle,
+        allowed: Callable[[int], bool],
+    ) -> None:
         all_dates, dates = self._check_params(target, rules, sent, self.clock())
         status = await self._fetch(
             provider, target, summary, stats,
@@ -759,6 +816,7 @@ class Poller:
         await self._apply(
             target, status, target.theatres, target.watch_ids,
             shows_only=False, summary=summary, provider_display=provider.display_name,
+            allowed=allowed,
         )
 
     def _load_rules(
@@ -854,13 +912,13 @@ class Poller:
     async def _apply(
         self, target: Target, status: BookingStatus, checked: Collection[str],
         watch_ids: Iterable[int], *, shows_only: bool, summary: CycleSummary,
-        provider_display: str,
+        provider_display: str, allowed: Callable[[int], bool] | None = None,
     ) -> dict[int, tuple[Plan, int, bool] | None]:
         """Evaluate and send for these watches under the target's lock.
 
         Returns per watch id: (plan, alerts sent, has favourites), None if the watch is gone.
-        Watches that failed to load are absent. Already-notified watches are evaluated but
-        sent nothing."""
+        Watches that failed to load, and watches whose chat fails `allowed`, are absent.
+        Already-notified watches are evaluated but sent nothing."""
         key = _target_key(target)
         lock = self._target_locks.setdefault(key, asyncio.Lock())
         out: dict[int, tuple[Plan, int, bool] | None] = {}
@@ -874,6 +932,8 @@ class Poller:
                     watch = self.store.get_watch(wid)
                     if watch is None:
                         out[wid] = None
+                        continue
+                    if allowed is not None and not allowed(watch.chat_id):
                         continue
                     # Read at check time, so changing a favourite affects existing watches.
                     favourites = self._favourites_for(watch)
@@ -938,6 +998,7 @@ class Poller:
             return summary
 
         per_provider: dict[str, _ProviderCycle] = {}
+        allowed = self._chat_filter()
         first_call = True
         for target in targets:
             key = _target_key(target)
@@ -946,7 +1007,7 @@ class Poller:
             if cached is None or not cached.open or provider is None:
                 continue  # the main cycle hasn't seen it open yet
             try:
-                pick = self._window_pick(target, cached, self.clock())
+                pick = self._window_pick(target, cached, self.clock(), allowed)
                 if pick is None:
                     continue
                 codes, dates, watch_ids = pick
@@ -965,6 +1026,7 @@ class Poller:
                 await self._apply(
                     target, status, codes, watch_ids,
                     shows_only=True, summary=summary, provider_display=provider.display_name,
+                    allowed=allowed,
                 )
             except Exception:
                 log.exception("Unexpected error in window pass for target %r", target)
@@ -975,7 +1037,8 @@ class Poller:
         return summary
 
     def _window_pick(
-        self, target: Target, cached: BookingStatus, now: datetime
+        self, target: Target, cached: BookingStatus, now: datetime,
+        allowed: Callable[[int], bool] | None = None,
     ) -> tuple[tuple[str, ...], tuple[str, ...], list[int]] | None:
         """(theatre codes, ISO dates, watch ids) worth a near-showtime check, or None.
 
@@ -983,7 +1046,8 @@ class Poller:
         pass (start - N <= now + window_interval), it hasn't ended, and some user with that
         favourite hasn't had its alert. Availability isn't required (tickets may be released
         any moment, which is what the pass is for), but a show whose price bands are all
-        over that watch's limit for the movie is skipped."""
+        over that watch's limit for the movie is skipped. Watches whose chat fails `allowed`
+        are left out."""
         rules, sent = self._load_rules(target.watch_ids)
         requested = set(target.theatres)
         venues: dict[str, VenueShows] = {}
@@ -994,6 +1058,8 @@ class Poller:
         dates: set[str] = set()
         watch_ids: list[int] = []
         for watch, favourites in rules:
+            if allowed is not None and not allowed(watch.chat_id):
+                continue
             wanted = False
             for fav in favourites:
                 code = fav.theatre.code

@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from moviebot.models import City, FavouriteTheatre, Movie, Theatre
+from moviebot.models import City, CommandOverride, FavouriteTheatre, Movie, Theatre, UserRecord
 from moviebot.storage import SCHEMA_VERSION, Store
 
 BLR = City(code="BANG", name="Bengaluru", slug="bengaluru")
@@ -1293,12 +1293,13 @@ def test_migrates_v3_db_in_place(tmp_path):
 
     s = Store(str(path))
     try:
-        assert s._conn.execute("PRAGMA user_version").fetchone()[0] == 4 == SCHEMA_VERSION
+        assert s._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         after = _dump_v3(path)
         for k in ("user_cities", "watches", "favourites", "theatre_alerts",
                   "watches_cols", "favourites_cols"):
             assert after[k] == before[k], k
-        assert after["tables"] == sorted(before["tables"] + ["movie_budgets"])
+        assert after["tables"] == sorted(
+            before["tables"] + ["movie_budgets", "users", "settings", "command_overrides"])
         assert s._conn.execute("SELECT COUNT(*) FROM movie_budgets").fetchone()[0] == 0
 
         # Rules survive and movie_prices is empty everywhere.
@@ -1336,7 +1337,7 @@ def test_fresh_and_v3_migrated_schemas_identical(tmp_path):
     assert _full_schema(fresh) == _full_schema(from_v3)
 
     _, info, fks, idx, version = _full_schema(fresh)
-    assert version == 4
+    assert version == SCHEMA_VERSION
     assert [(c[1], c[2], c[3], c[5]) for c in info["movie_budgets"]] == [
         ("chat_id", "INTEGER", 1, 1), ("provider", "TEXT", 1, 2), ("city_code", "TEXT", 1, 3),
         ("theatre_code", "TEXT", 1, 4), ("movie_id", "TEXT", 1, 5),
@@ -1374,3 +1375,433 @@ def test_failed_v4_migration_rolls_back_to_v3(tmp_path, monkeypatch):
     assert after == before
     assert after["version"] == 3
     assert "movie_budgets" not in after["tables"]
+
+
+# --- users, for the admin (schema v5) --------------------------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Make storage._now() return times set by the test (seconds resolution is too coarse)."""
+    import moviebot.storage as storage
+
+    now = ["2026-01-01T00:00:00+00:00"]
+    monkeypatch.setattr(storage, "_now", lambda: now[0])
+    return now
+
+
+def test_touch_user_inserts_then_updates(store, clock):
+    u = store.touch_user(1, "Asha", "asha")
+    assert u == UserRecord(1, "Asha", "asha", "unknown",
+                           "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00")
+    assert store.get_user(1) == u
+
+    clock[0] = "2026-01-02T00:00:00+00:00"
+    u = store.touch_user(1, None, None)  # None keeps the stored name/username
+    assert (u.name, u.username) == ("Asha", "asha")
+    assert u.first_seen == "2026-01-01T00:00:00+00:00"
+    assert u.last_seen == "2026-01-02T00:00:00+00:00"
+
+    clock[0] = "2026-01-03T00:00:00+00:00"
+    u = store.touch_user(1, "Asha K", None)
+    assert (u.name, u.username, u.last_seen) == ("Asha K", "asha", "2026-01-03T00:00:00+00:00")
+    assert u.first_seen == "2026-01-01T00:00:00+00:00" and u.status == "unknown"
+
+
+def test_touch_user_keeps_status_and_requested_at(store):
+    store.set_user_status(1, "allowed")
+    store.mark_access_requested(1, "2026-01-05T00:00:00+00:00")
+    u = store.touch_user(1, "Asha", None)
+    assert u.status == "allowed" and u.requested_at == "2026-01-05T00:00:00+00:00"
+
+
+def test_get_user_missing(store):
+    assert store.get_user(42) is None
+
+
+def test_active_watches_counts_only_unnotified(store):
+    a, _ = store.add_watch(1, BMS, BLR, DUNE)
+    store.add_watch(1, BMS, BLR, OPP)
+    store.add_watch(1, BMS, MUM, BAT)
+    store.add_watch(2, BMS, BLR, DUNE)  # someone else's
+    store.mark_notified([a.id])
+    store.mark_city_notified([a.id + 1])  # still pending
+    assert store.touch_user(1, "Asha", None).active_watches == 2
+    assert store.get_user(1).active_watches == 2
+    assert store.touch_user(3, None, None).active_watches == 0
+
+
+def test_list_users_order_counts_and_one_statement(store, clock):
+    for chat_id, seen in ((5, "2026-01-02"), (3, "2026-01-03"), (4, "2026-01-02"), (9, "2026-01-01")):
+        clock[0] = f"{seen}T00:00:00+00:00"
+        store.touch_user(chat_id, None, None)
+    store.add_watch(4, BMS, BLR, DUNE)
+    store.add_watch(4, BMS, BLR, OPP)
+    store.add_watch(9, BMS, BLR, DUNE)
+
+    statements = []
+    store._conn.set_trace_callback(statements.append)
+    try:
+        users = store.list_users()
+    finally:
+        store._conn.set_trace_callback(None)
+    assert len(statements) == 1
+    # last_seen DESC, ties by chat_id.
+    assert [u.chat_id for u in users] == [3, 4, 5, 9]
+    assert [u.active_watches for u in users] == [0, 2, 0, 1]
+
+
+def test_list_users_empty(store):
+    assert store.list_users() == []
+
+
+@pytest.mark.parametrize("status", ["unknown", "allowed", "blocked"])
+def test_set_user_status_every_status(store, clock, status):
+    store.touch_user(1, "Asha", "asha")
+    clock[0] = "2026-01-02T00:00:00+00:00"
+    u = store.set_user_status(1, status)
+    assert u.status == status and store.get_user(1) == u
+    # The admin acting isn't the user being seen: last_seen and the name stay.
+    assert (u.name, u.username, u.first_seen, u.last_seen) == (
+        "Asha", "asha", "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00")
+
+
+def test_set_user_status_creates_unseen_chat(store, clock):
+    store.add_watch(7, BMS, BLR, DUNE)
+    u = store.set_user_status(7, "allowed")
+    assert u == UserRecord(7, None, None, "allowed", "2026-01-01T00:00:00+00:00",
+                           "2026-01-01T00:00:00+00:00", None, 1)
+
+
+@pytest.mark.parametrize("bad", ["", "ALLOWED", "admin", "denied"])
+def test_set_user_status_bad_status_raises_before_touching_db(store, bad):
+    statements = []
+    store._conn.set_trace_callback(statements.append)
+    try:
+        with pytest.raises(ValueError):
+            store.set_user_status(1, bad)
+    finally:
+        store._conn.set_trace_callback(None)
+    assert statements == []
+    assert store.get_user(1) is None
+
+
+def test_users_status_check_constraint_is_a_backstop(store):
+    with pytest.raises(sqlite3.IntegrityError):
+        store._conn.execute(
+            "INSERT INTO users (chat_id, status, first_seen, last_seen) VALUES (1, 'x', 'a', 'a')")
+
+
+def test_user_ids_with_status(store):
+    store.set_user_status(1, "allowed")
+    store.set_user_status(2, "blocked")
+    store.set_user_status(3, "allowed")
+    store.touch_user(4, None, None)
+    store.set_user_status(5, "blocked")
+    store.set_user_status(5, "allowed")
+    assert store.user_ids_with_status("allowed") == {1, 3, 5}
+    assert store.user_ids_with_status("blocked") == {2}
+    assert store.user_ids_with_status("unknown") == {4}
+    assert store.user_ids_with_status("nope") == set()
+
+
+def test_mark_access_requested(store, clock):
+    store.touch_user(1, None, None)
+    store.mark_access_requested(1, "2026-01-05T00:00:00+00:00")
+    assert store.get_user(1).requested_at == "2026-01-05T00:00:00+00:00"
+    clock[0] = "2026-01-06T00:00:00+00:00"
+    store.mark_access_requested(1)  # default now
+    u = store.get_user(1)
+    assert u.requested_at == "2026-01-06T00:00:00+00:00"
+    assert u.last_seen == "2026-01-01T00:00:00+00:00"
+
+
+def test_mark_access_requested_without_row_is_noop(store):
+    store.mark_access_requested(1, "2026-01-05T00:00:00+00:00")
+    assert store.get_user(1) is None
+    assert store.list_users() == []
+
+
+def test_users_persist_across_reopen(tmp_path):
+    path = str(tmp_path / "bot.db")
+    s = Store(path)
+    s.touch_user(1, "Asha", "asha")
+    s.set_user_status(1, "blocked")
+    s.close()
+    s = Store(path)
+    try:
+        u = s.get_user(1)
+        assert (u.name, u.username, u.status) == ("Asha", "asha", "blocked")
+    finally:
+        s.close()
+
+
+# --- admin settings (schema v5) --------------------------------------------------------------
+
+
+def test_settings_get_set_overwrite_delete(store, clock):
+    assert store.get_setting("access_mode") is None
+    store.set_setting("access_mode", "private")
+    store.set_setting("poll_interval_minutes", "15")
+    assert store.get_setting("access_mode") == "private"
+    assert store.get_setting("poll_interval_minutes") == "15"
+
+    clock[0] = "2026-01-02T00:00:00+00:00"
+    store.set_setting("access_mode", "open")
+    assert store.get_setting("access_mode") == "open"
+    assert store._conn.execute(
+        "SELECT updated_at FROM settings WHERE key = 'access_mode'").fetchone()[0] == clock[0]
+
+    store.set_setting("access_mode", None)
+    assert store.get_setting("access_mode") is None
+    assert store.get_setting("poll_interval_minutes") == "15"
+    store.set_setting("missing", None)  # deleting a missing key is fine
+    assert store.get_setting("missing") is None
+
+
+def test_setting_value_stored_as_given(store):
+    store.set_setting("k", "  7.50 ")
+    store.set_setting("empty", "")
+    assert store.get_setting("k") == "  7.50 "
+    assert store.get_setting("empty") == ""
+
+
+# --- command edits by the admin (schema v5) --------------------------------------------------
+
+
+def test_command_overrides_round_trip(store):
+    assert store.list_command_overrides() == {}
+    watch = CommandOverride("watch", alias="follow", description="Follow a movie")
+    lst = CommandOverride("list", hidden=True)
+    check = CommandOverride("check", admin_only=True, hidden=True)
+    for o in (watch, lst, check):
+        store.set_command_override(o)
+    assert store.list_command_overrides() == {"watch": watch, "list": lst, "check": check}
+    row = store._conn.execute(
+        "SELECT hidden, admin_only FROM command_overrides WHERE command = 'check'").fetchone()
+    assert tuple(row) == (1, 1)
+
+    # Replacing drops fields not given again.
+    store.set_command_override(CommandOverride("watch", description="Track a movie"))
+    assert store.list_command_overrides()["watch"] == CommandOverride(
+        "watch", description="Track a movie")
+
+
+def test_all_default_override_deletes_row(store):
+    store.set_command_override(CommandOverride("watch", alias="follow", hidden=True))
+    store.set_command_override(CommandOverride("list", admin_only=True))
+    store.set_command_override(CommandOverride("watch"))
+    assert store.list_command_overrides() == {"list": CommandOverride("list", admin_only=True)}
+    store.set_command_override(CommandOverride("nothing_stored"))  # no row: still fine
+    assert list(store.list_command_overrides()) == ["list"]
+
+
+def test_duplicate_alias_raises_integrity_error(store):
+    store.set_command_override(CommandOverride("watch", alias="follow"))
+    with pytest.raises(sqlite3.IntegrityError):
+        store.set_command_override(CommandOverride("list", alias="follow", hidden=True))
+    assert store.list_command_overrides() == {"watch": CommandOverride("watch", alias="follow")}
+    # Several commands without an alias are fine (NULLs don't clash).
+    store.set_command_override(CommandOverride("list", hidden=True))
+    store.set_command_override(CommandOverride("check", hidden=True))
+    assert len(store.list_command_overrides()) == 3
+
+
+def test_clear_command_overrides_one_and_all(store):
+    for name in ("watch", "list", "check"):
+        store.set_command_override(CommandOverride(name, hidden=True))
+    assert store.clear_command_overrides("list") == 1
+    assert store.clear_command_overrides("list") == 0
+    assert store.clear_command_overrides("nope") == 0
+    assert sorted(store.list_command_overrides()) == ["check", "watch"]
+    assert store.clear_command_overrides() == 2
+    assert store.clear_command_overrides() == 0
+    assert store.list_command_overrides() == {}
+
+
+# --- migration v4 -> v5 (and v3 -> v5) -------------------------------------------------------
+
+# Three chats. Each chat's earliest and latest timestamps come from different tables, so the
+# backfill has to take MIN/MAX across all three. Chat 2 has no watch; chat 3 only a watch.
+_V4_ROWS = """
+INSERT INTO user_cities VALUES (1, 'bookmyshow', 'BANG', 'Bengaluru', 'bengaluru', '2026-01-10T00:00:00+00:00');
+INSERT INTO user_cities VALUES (2, 'bookmyshow', 'MUMBAI', 'Mumbai', 'mumbai', '2026-02-03T00:00:00+00:00');
+INSERT INTO watches VALUES (7, 1, 'bookmyshow', 'BANG', 'Bengaluru', 'bengaluru', 'ET001', 'Dune',
+    'https://example.test/dune', 'English', NULL, '2026-01-03T00:00:00+00:00', NULL,
+    '2026-01-04T00:00:00+00:00');
+INSERT INTO watches VALUES (8, 1, 'bookmyshow', 'BANG', 'Bengaluru', 'bengaluru', 'ET002', 'Oppenheimer',
+    NULL, NULL, NULL, '2026-01-05T00:00:00+00:00', '2026-01-06T00:00:00+00:00', NULL);
+INSERT INTO watches VALUES (9, 3, 'bookmyshow', 'BANG', 'Bengaluru', 'bengaluru', 'ET003', 'Batman',
+    NULL, NULL, NULL, '2026-03-01T00:00:00+00:00', NULL, NULL);
+INSERT INTO favourite_theatres VALUES (1, 'bookmyshow', 'BANG', 'PVOO', 'PVR: Orion Mall',
+    '2026-01-12T00:00:00+00:00', 200, NULL);
+INSERT INTO favourite_theatres VALUES (2, 'bookmyshow', 'MUMBAI', 'CXBL', 'Cinepolis: Binnypet',
+    '2026-02-01T00:00:00+00:00', NULL, 30);
+INSERT INTO theatre_alerts VALUES (7, 'PVOO', 'open', '2026-01-04T00:00:00+00:00');
+INSERT INTO movie_budgets VALUES (1, 'bookmyshow', 'BANG', 'PVOO', 'ET001', 300, '2026-01-13T00:00:00+00:00');
+INSERT INTO movie_budgets VALUES (2, 'bookmyshow', 'MUMBAI', 'CXBL', 'ET002', NULL, '2026-02-02T00:00:00+00:00');
+"""
+
+
+def _make_v4_db(path) -> None:
+    """A v4 DB built from the real v1..v4 migration DDL, with rows."""
+    import moviebot.storage as storage
+
+    conn = sqlite3.connect(path, isolation_level=None)
+    try:
+        for script in storage._MIGRATIONS[:4]:
+            for stmt in script.split(";"):
+                if stmt.strip():
+                    conn.execute(stmt)
+        conn.executescript(_V4_ROWS)
+        conn.execute("PRAGMA user_version = 4")
+    finally:
+        conn.close()
+
+
+def _dump_v4(path) -> dict:
+    d = _dump_v3(path)
+    conn = sqlite3.connect(path)
+    try:
+        d["movie_budgets"] = conn.execute("SELECT * FROM movie_budgets ORDER BY 1, 2, 3, 4, 5").fetchall()
+    finally:
+        conn.close()
+    return d
+
+
+_V5_TABLES = ["command_overrides", "settings", "users"]
+
+
+def test_migrates_v4_db_in_place(tmp_path):
+    path = tmp_path / "v4.db"
+    _make_v4_db(path)
+    before = _dump_v4(path)
+    assert before["version"] == 4 and "users" not in before["tables"]
+
+    s = Store(str(path))
+    try:
+        assert s._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 5
+        after = _dump_v4(path)
+        for k in ("user_cities", "watches", "favourites", "theatre_alerts", "movie_budgets",
+                  "watches_cols", "favourites_cols"):
+            assert after[k] == before[k], k
+        assert after["tables"] == sorted(before["tables"] + _V5_TABLES)
+
+        assert s.list_users() == [
+            UserRecord(3, None, None, "unknown", "2026-03-01T00:00:00+00:00",
+                       "2026-03-01T00:00:00+00:00", None, 1),
+            UserRecord(2, None, None, "unknown", "2026-02-01T00:00:00+00:00",
+                       "2026-02-03T00:00:00+00:00", None, 0),
+            UserRecord(1, None, None, "unknown", "2026-01-03T00:00:00+00:00",
+                       "2026-01-12T00:00:00+00:00", None, 1),
+        ]
+        assert s.list_command_overrides() == {}
+        assert s._conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
+
+        # The old features still read the same data.
+        assert s.get_user_city(2, BMS) == MUM
+        assert [t.watch_ids for t in s.pending_targets()] == [(7,), (9,)]
+        [pvr] = s.list_favourites(1, BMS, BLR.code)
+        assert (pvr.max_price, pvr.movie_prices) == (200, (("ET001", 300),))
+        assert s.sent_theatre_alerts([7]) == {7: {("PVOO", "open")}}
+
+        # A backfilled user picks up a name on its next message and keeps first_seen.
+        u = s.touch_user(1, "Asha", "asha")
+        assert (u.name, u.first_seen, u.status) == ("Asha", "2026-01-03T00:00:00+00:00", "unknown")
+        assert u.last_seen > "2026-01-12T00:00:00+00:00"
+    finally:
+        s.close()
+
+
+def test_migrates_v3_db_to_v5(tmp_path):
+    path = tmp_path / "v3.db"
+    _make_v3_db(path)
+    before = _dump_v3(path)
+
+    s = Store(str(path))
+    try:
+        assert s._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        after = _dump_v3(path)
+        for k in ("user_cities", "watches", "favourites", "theatre_alerts",
+                  "watches_cols", "favourites_cols"):
+            assert after[k] == before[k], k
+        assert after["tables"] == sorted(before["tables"] + ["movie_budgets"] + _V5_TABLES)
+        # _V3_ROWS: chat 1 ranges 01-01..01-05 with watches 7 and 8 active; chat 2 ranges
+        # 01-01..01-02 and its only watch (9) was notified.
+        assert s.list_users() == [
+            UserRecord(1, None, None, "unknown", "2026-01-01T00:00:00+00:00",
+                       "2026-01-05T00:00:00+00:00", None, 2),
+            UserRecord(2, None, None, "unknown", "2026-01-01T00:00:00+00:00",
+                       "2026-01-02T00:00:00+00:00", None, 0),
+        ]
+    finally:
+        s.close()
+
+
+def test_fresh_and_v4_migrated_schemas_identical(tmp_path):
+    fresh, from_v4 = tmp_path / "fresh.db", tmp_path / "v4.db"
+    Store(str(fresh)).close()
+    _make_v4_db(from_v4)
+    Store(str(from_v4)).close()
+    assert _full_schema(fresh) == _full_schema(from_v4)
+
+    _, info, _, idx, version = _full_schema(fresh)
+    assert version == SCHEMA_VERSION
+    # (name, type, notnull, default, pk)
+    assert [(c[1], c[2], c[3], c[4], c[5]) for c in info["users"]] == [
+        ("chat_id", "INTEGER", 0, None, 1), ("name", "TEXT", 0, None, 0),
+        ("username", "TEXT", 0, None, 0), ("status", "TEXT", 1, "'unknown'", 0),
+        ("first_seen", "TEXT", 1, None, 0), ("last_seen", "TEXT", 1, None, 0),
+        ("requested_at", "TEXT", 0, None, 0)]
+    assert [(c[1], c[2], c[3], c[5]) for c in info["settings"]] == [
+        ("key", "TEXT", 0, 1), ("value", "TEXT", 1, 0), ("updated_at", "TEXT", 1, 0)]
+    assert [(c[1], c[2], c[3], c[4], c[5]) for c in info["command_overrides"]] == [
+        ("command", "TEXT", 0, None, 1), ("alias", "TEXT", 0, None, 0),
+        ("description", "TEXT", 0, None, 0), ("hidden", "INTEGER", 1, "0", 0),
+        ("admin_only", "INTEGER", 1, "0", 0), ("updated_at", "TEXT", 1, None, 0)]
+    # alias has its own UNIQUE index (besides the primary key's).
+    assert sum(1 for i in idx["command_overrides"] if i[2] == 1) == 2
+
+
+def test_fresh_db_has_no_users(tmp_path):
+    s = Store(str(tmp_path / "fresh.db"))
+    try:
+        assert s.list_users() == []
+    finally:
+        s.close()
+
+
+def test_v4_reopen_after_migration_is_idempotent(tmp_path):
+    path = tmp_path / "v4.db"
+    _make_v4_db(path)
+    Store(str(path)).close()
+    conn = sqlite3.connect(path)
+    try:
+        users = conn.execute("SELECT * FROM users ORDER BY chat_id").fetchall()
+    finally:
+        conn.close()
+    once = _dump_v4(path)
+    Store(str(path)).close()
+    assert _dump_v4(path) == once
+    conn = sqlite3.connect(path)
+    try:
+        assert conn.execute("SELECT * FROM users ORDER BY chat_id").fetchall() == users
+    finally:
+        conn.close()
+
+
+def test_failed_v5_migration_rolls_back_to_v4(tmp_path, monkeypatch):
+    import moviebot.storage as storage
+
+    path = tmp_path / "v4.db"
+    _make_v4_db(path)
+    before = _dump_v4(path)
+    broken = storage._MIGRATIONS[:4] + (storage._MIGRATIONS[4] + ";\nSELECT * FROM no_such_table",)
+    monkeypatch.setattr(storage, "_MIGRATIONS", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        Store(str(path))
+
+    after = _dump_v4(path)
+    assert after == before
+    assert after["version"] == 4
+    assert not set(_V5_TABLES) & set(after["tables"])

@@ -7,7 +7,10 @@ from datetime import datetime, timezone
 from collections.abc import Collection
 from pathlib import Path
 
-from moviebot.models import City, FavouriteTheatre, Movie, Target, Theatre, Watch
+from moviebot.access import USER_STATUSES
+from moviebot.models import (
+    City, CommandOverride, FavouriteTheatre, Movie, Target, Theatre, UserRecord, Watch,
+)
 
 # Schema v1: the original tables. Kept verbatim so a fresh DB replays the same history as an
 # upgraded one. Statements are separated by ";" and run one at a time (see _migrate).
@@ -101,9 +104,55 @@ CREATE TABLE IF NOT EXISTS movie_budgets (
 )
 """
 
+# Schema v5: admin data. `users` has one row per chat that has used (or tried to use) the bot;
+# `settings` holds the admin's key/value settings; `command_overrides` holds the admin's edits
+# to user commands (alias UNIQUE as a backstop: moviebot.access validates clashes first).
+# The backfill gives every chat already in the DB a users row (status unknown, no name), with
+# first_seen/last_seen the earliest/latest of its user_cities.updated_at, watches.created_at
+# and favourite_theatres.created_at. A movie_budgets row always has a favourite, so the
+# backfill needn't read that table.
+_SCHEMA_V5 = """
+CREATE TABLE IF NOT EXISTS users (
+    chat_id       INTEGER PRIMARY KEY,
+    name          TEXT,
+    username      TEXT,
+    status        TEXT    NOT NULL DEFAULT 'unknown'
+                  CHECK (status IN ('unknown', 'allowed', 'blocked')),
+    first_seen    TEXT    NOT NULL,
+    last_seen     TEXT    NOT NULL,
+    requested_at  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS command_overrides (
+    command      TEXT    PRIMARY KEY,
+    alias        TEXT    UNIQUE,
+    description  TEXT,
+    hidden       INTEGER NOT NULL DEFAULT 0,
+    admin_only   INTEGER NOT NULL DEFAULT 0,
+    updated_at   TEXT    NOT NULL
+);
+
+INSERT INTO users (chat_id, status, first_seen, last_seen)
+SELECT chat_id, 'unknown', MIN(seen), MAX(seen)
+FROM (
+    SELECT chat_id, updated_at AS seen FROM user_cities
+    UNION ALL
+    SELECT chat_id, created_at FROM watches
+    UNION ALL
+    SELECT chat_id, created_at FROM favourite_theatres
+)
+GROUP BY chat_id
+"""
+
 # _MIGRATIONS[i] takes the DB from user_version i to i + 1. Append new steps; never edit old ones.
-_MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4)
-SCHEMA_VERSION = 4
+_MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5)
+SCHEMA_VERSION = 5
 assert len(_MIGRATIONS) == SCHEMA_VERSION
 
 _WATCH_COLS = (
@@ -114,6 +163,29 @@ _WATCH_COLS = (
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# active_watches is a correlated subquery, so one SELECT returns every user with its count.
+# It uses the watches UNIQUE (chat_id, ...) index.
+_USER_SELECT = """
+SELECT u.chat_id, u.name, u.username, u.status, u.first_seen, u.last_seen, u.requested_at,
+    (SELECT COUNT(*) FROM watches AS w
+     WHERE w.chat_id = u.chat_id AND w.notified_at IS NULL) AS active_watches
+FROM users AS u
+"""
+
+
+def _row_to_user(row: sqlite3.Row) -> UserRecord:
+    return UserRecord(
+        chat_id=row["chat_id"],
+        name=row["name"],
+        username=row["username"],
+        status=row["status"],
+        first_seen=row["first_seen"],
+        last_seen=row["last_seen"],
+        requested_at=row["requested_at"],
+        active_watches=row["active_watches"],
+    )
 
 
 def _row_to_watch(row: sqlite3.Row) -> Watch:
@@ -507,6 +579,137 @@ class Store:
                 " SELECT id, ?, ?, ? FROM watches WHERE id = ?",
                 [(theatre_code, show_key, when, watch_id) for theatre_code, show_key in keys],
             )
+
+    # --- users, for the admin (schema v5) ------------------------------------------------
+    # One row per chat that has used, or tried to use, the bot. Status values are
+    # moviebot.access.USER_STATUSES. A chat with no row counts as "unknown".
+    def touch_user(self, chat_id: int, name: str | None, username: str | None) -> UserRecord:
+        """Insert (status unknown, first_seen = last_seen = now) or update last_seen, plus
+        name/username when given (None keeps the stored value). Returns the row as stored."""
+        now = _now()
+        self._conn.execute(
+            """
+            INSERT INTO users (chat_id, name, username, status, first_seen, last_seen)
+            VALUES (?, ?, ?, 'unknown', ?, ?)
+            ON CONFLICT (chat_id) DO UPDATE SET
+                name = COALESCE(excluded.name, users.name),
+                username = COALESCE(excluded.username, users.username),
+                last_seen = excluded.last_seen
+            """,
+            (chat_id, name, username, now, now),
+        )
+        user = self.get_user(chat_id)
+        assert user is not None  # rows are never deleted
+        return user
+
+    def get_user(self, chat_id: int) -> UserRecord | None:
+        row = self._conn.execute(_USER_SELECT + " WHERE u.chat_id = ?", (chat_id,)).fetchone()
+        return _row_to_user(row) if row is not None else None
+
+    def list_users(self) -> list[UserRecord]:
+        """Every known chat, most recently seen first, with active_watches filled in
+        (un-notified watches), in one query."""
+        rows = self._conn.execute(_USER_SELECT + " ORDER BY u.last_seen DESC, u.chat_id ASC")
+        return [_row_to_user(r) for r in rows]
+
+    def set_user_status(self, chat_id: int, status: str) -> UserRecord:
+        """Set status, creating the row if the chat was never seen (name/username None,
+        first_seen = last_seen = now). Raises ValueError for a status not in
+        access.USER_STATUSES. An existing row keeps its last_seen (the admin acted, not the
+        user)."""
+        if status not in USER_STATUSES:
+            raise ValueError(f"unknown user status {status!r}")
+        now = _now()
+        self._conn.execute(
+            "INSERT INTO users (chat_id, status, first_seen, last_seen) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (chat_id) DO UPDATE SET status = excluded.status",
+            (chat_id, status, now, now),
+        )
+        user = self.get_user(chat_id)
+        assert user is not None  # rows are never deleted
+        return user
+
+    def user_ids_with_status(self, status: str) -> set[int]:
+        """Chats stored with this status. For "unknown" that is only chats with a row; chats
+        never seen also count as unknown but aren't listed."""
+        rows = self._conn.execute("SELECT chat_id FROM users WHERE status = ?", (status,))
+        return {r["chat_id"] for r in rows}
+
+    def mark_access_requested(self, chat_id: int, when: str | None = None) -> None:
+        """Set requested_at (ISO-8601 UTC, default now). No-op if the chat has no row."""
+        self._conn.execute(
+            "UPDATE users SET requested_at = ? WHERE chat_id = ?", (when or _now(), chat_id)
+        )
+
+    # --- admin settings (schema v5) ---------------------------------------------------------
+    # Plain string key/value pairs, e.g. access.ACCESS_MODE_KEY and access.SETTINGS keys.
+    def get_setting(self, key: str) -> str | None:
+        row = self._conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row is not None else None
+
+    def set_setting(self, key: str, value: str | None) -> None:
+        """Upsert; None deletes the key so the .env default applies again."""
+        if value is None:
+            self._conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+            return
+        self._conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET"
+            " value = excluded.value, updated_at = excluded.updated_at",
+            (key, value, _now()),
+        )
+
+    # --- command edits by the admin (schema v5) --------------------------------------------
+    def list_command_overrides(self) -> dict[str, CommandOverride]:
+        """Canonical command name -> override, for every stored override."""
+        rows = self._conn.execute(
+            "SELECT command, alias, description, hidden, admin_only FROM command_overrides"
+            " ORDER BY command"
+        )
+        return {
+            r["command"]: CommandOverride(
+                command=r["command"],
+                alias=r["alias"],
+                description=r["description"],
+                hidden=bool(r["hidden"]),
+                admin_only=bool(r["admin_only"]),
+            )
+            for r in rows
+        }
+
+    def set_command_override(self, override: CommandOverride) -> None:
+        """Store the override for override.command, replacing any earlier one. An override with
+        every field at its default (no alias, no description, not hidden, not admin-only)
+        deletes the row. Validation (names, clashes) is the caller's job (moviebot.access).
+        An alias already used by another command violates the UNIQUE constraint and raises
+        sqlite3.IntegrityError, leaving the stored overrides unchanged."""
+        o = override
+        if o.alias is None and o.description is None and not o.hidden and not o.admin_only:
+            self.clear_command_overrides(o.command)
+            return
+        self._conn.execute(
+            """
+            INSERT INTO command_overrides
+                (command, alias, description, hidden, admin_only, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (command) DO UPDATE SET
+                alias = excluded.alias,
+                description = excluded.description,
+                hidden = excluded.hidden,
+                admin_only = excluded.admin_only,
+                updated_at = excluded.updated_at
+            """,
+            (o.command, o.alias, o.description, int(o.hidden), int(o.admin_only), _now()),
+        )
+
+    def clear_command_overrides(self, command: str | None = None) -> int:
+        """Delete the override for one command, or all of them when command is None.
+        Returns the number of rows deleted."""
+        if command is None:
+            cur = self._conn.execute("DELETE FROM command_overrides")
+        else:
+            cur = self._conn.execute("DELETE FROM command_overrides WHERE command = ?", (command,))
+        return cur.rowcount
 
     # --- poller ----------------------------------------------------------------------------
     def pending_targets(self) -> list[Target]:

@@ -161,3 +161,28 @@ class Target:
     # Union of favourite theatre codes (for this provider + city) of the users behind watch_ids.
     # Passed to Provider.check_booking(theatres=...). Empty = nobody has favourites here.
     theatres: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class UserRecord:
+    """A chat that has used (or tried to use) the bot. Admin views only."""
+
+    chat_id: int
+    name: str | None  # first name (or chat title), as Telegram last reported it
+    username: str | None  # without "@"
+    status: str  # "unknown" | "allowed" | "blocked"; see moviebot.access
+    first_seen: str  # ISO-8601 UTC
+    last_seen: str  # ISO-8601 UTC
+    requested_at: str | None = None  # when the admin was last asked to allow this chat
+    active_watches: int = 0  # un-notified watches
+
+
+@dataclass(frozen=True)
+class CommandOverride:
+    """The admin's edits to one user command. Absent fields mean "as built"."""
+
+    command: str  # canonical name, e.g. "watch"
+    alias: str | None = None  # name shown in menus and accepted when typed, e.g. "follow"
+    description: str | None = None  # menu text
+    hidden: bool = False  # left out of menus and /help; still works when typed
+    admin_only: bool = False  # only the admin may run it (and its buttons)

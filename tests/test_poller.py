@@ -20,6 +20,7 @@ from moviebot.models import (
 )
 from moviebot.poller import (
     CITY_ALERT,
+    FAILURE_ALERT_THRESHOLD,
     FINAL,
     SHOW_ALERT,
     THEATRES_ALERT,
@@ -1460,3 +1461,181 @@ async def test_check_now_lines_use_per_movie_price(env):
         "<b>Dune: Part Three</b>: Miraj Cinemas: SRK Mall has shows; "
         "I'll alert you 45 min before each one with tickets up to ₹200"
     )
+
+
+# --- can_notify: chats the admin blocked -------------------------------------------------------
+
+
+def blocking(poller: Poller, blocked: set[int]) -> dict[int, int]:
+    """Make `poller` skip the chats in `blocked` (a live set); returns per-chat call counts."""
+    calls: dict[int, int] = {}
+
+    def can_notify(chat_id: int) -> bool:
+        calls[chat_id] = calls.get(chat_id, 0) + 1
+        return chat_id not in blocked
+
+    poller.can_notify = can_notify
+    return calls
+
+
+def test_can_notify_defaults_to_everyone():
+    store, provider, rec = FakeStore(), FakeProvider(), Recorder()
+    poller = Poller(store, {"fake": provider}, rec.notify, rec.admin_alert)
+    assert poller.can_notify(123) is True
+
+
+async def test_blocked_chat_skipped_on_shared_target(env):
+    store, provider, rec, poller = env
+    allowed, blocked = store.add(1, MOVIE), store.add(2, MOVIE)
+    store.set_favourites(1, fav(MIRAJ))
+    store.set_favourites(2, fav(MIRAJ), fav(BROADWAY, 200))  # a budget would force all_dates
+    provider.open.add(MOVIE.id)
+    provider.open_at(MIRAJ)
+    provider.open_at(BROADWAY)
+    blocking(poller, {2})
+
+    summary = await poller.run_once()
+
+    assert summary.checked == 1 and summary.errors == 0
+    # Miraj is still wanted by chat 1; Broadway only by the blocked chat.
+    assert provider.kwargs == [{"theatres": ("SRMJ",), "all_dates": False, "dates": ()}]
+    assert [chat for chat, _, _ in rec.sent] == [1]
+    assert store.records == [(allowed.id, (("SRMJ", "open"),))]
+    assert store.watches[allowed.id].notified_at is not None
+    assert store.watches[blocked.id].notified_at is None
+    assert store.watches[blocked.id].city_notified_at is None
+
+
+async def test_all_chats_blocked_no_request_and_no_errors(env):
+    store, provider, rec, poller = env
+    store.add(1, MOVIE)
+    store.add(2, MOVIE)
+    store.add(2, OTHER)
+    provider.fail = ProviderError("would fail if asked")
+    blocking(poller, {1, 2})
+
+    for _ in range(FAILURE_ALERT_THRESHOLD + 1):
+        summary = await poller.run_once()
+        assert (summary.checked, summary.errors, summary.opened) == (0, 0, 0)
+    assert provider.calls == [] and rec.sent == [] and rec.admin == []
+
+
+async def test_one_blocked_target_does_not_stop_others_or_pause(env):
+    store, provider, rec, _ = env
+    pauses: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        pauses.append(seconds)
+
+    poller = Poller(store, {"fake": provider}, rec.notify, rec.admin_alert,
+                    delay_range=(1, 3), sleep=fake_sleep, clock=Clock())
+    store.add(2, MOVIE)  # blocked chat's target comes first
+    store.add(1, OTHER)
+    provider.open.update({MOVIE.id, OTHER.id})
+    blocking(poller, {2})
+
+    summary = await poller.run_once()
+
+    assert provider.calls == [OTHER.id] and summary.checked == 1
+    assert pauses == []  # only one request, so no pause between requests
+    assert [chat for chat, _, _ in rec.sent] == [1]
+
+
+async def test_unblocking_resumes_alerts_with_nothing_marked_meanwhile(env):
+    store, provider, rec, poller = env
+    final = store.add(1, MOVIE)  # no favourites: final alert
+    theatres = store.add(2, MOVIE)  # Miraj open: "open at your theatres"
+    city = store.add(3, MOVIE)  # Broadway not open: the city alert
+    store.set_favourites(2, fav(MIRAJ))
+    store.set_favourites(3, fav(BROADWAY))
+    provider.open.add(MOVIE.id)
+    provider.open_at(MIRAJ)
+    blocked = {1, 2, 3}
+    blocking(poller, blocked)
+
+    for _ in range(2):
+        summary = await poller.run_once()
+        assert summary.checked == 0
+    assert rec.sent == [] and store.records == [] and store.city_marks == []
+    assert all(w.notified_at is None and w.city_notified_at is None for w in store.watches.values())
+
+    blocked.clear()
+    summary = await poller.run_once()
+
+    assert summary.checked == 1
+    assert sorted(chat for chat, _, _ in rec.sent) == [1, 2, 3]
+    assert store.watches[final.id].notified_at is not None
+    assert store.watches[theatres.id].notified_at is not None
+    assert store.records == [(theatres.id, (("SRMJ", "open"),))]
+    assert store.watches[city.id].city_notified_at is not None
+    assert store.watches[city.id].notified_at is None
+
+
+async def test_window_pass_respects_can_notify(env):
+    store, provider, rec, poller = env
+    store.add(1, MOVIE)
+    second = store.add(2, MOVIE)
+    store.set_favourites(1, fav(MIRAJ, before=45))
+    store.set_favourites(2, fav(BROADWAY, before=45))
+    provider.open.add(MOVIE.id)
+    provider.set_shows(MIRAJ, show(TODAY_1850))
+    provider.set_shows(BROADWAY, show(TODAY_1850))
+
+    poller.clock.now = at(17, 0)
+    await poller.run_once()  # fills the cache; nothing is due yet
+    assert rec.sent == []
+    provider.kwargs.clear()
+    blocked = {2}
+    blocking(poller, blocked)
+
+    poller.clock.now = at(18, 8)
+    summary = await poller.run_window_once()
+    assert summary.checked == 1 and summary.show_alerts == 1
+    assert provider.kwargs == [{"theatres": ("SRMJ",), "all_dates": False, "dates": ("2026-12-16",)}]
+    assert [chat for chat, _, _ in rec.sent] == [1]
+    assert store.sent.get(second.id) is None
+
+    # Chat 1 has had its alert; chat 2 is blocked: nothing left worth a request.
+    poller.clock.now = at(18, 10)
+    assert (await poller.run_window_once()).checked == 0
+
+    blocked.clear()
+    poller.clock.now = at(18, 12)
+    summary = await poller.run_window_once()
+    assert summary.show_alerts == 1 and provider.kwargs[-1]["theatres"] == ("BWCB",)
+    assert [chat for chat, _, _ in rec.sent] == [1, 2]
+    assert store.sent[second.id] == {("BWCB", TODAY_1850)}
+
+
+async def test_can_notify_asked_once_per_chat_per_pass(env):
+    store, provider, rec, poller = env
+    store.add(1, MOVIE)
+    store.add(1, OTHER)
+    store.add(2, MOVIE)
+    provider.open.update({MOVIE.id, OTHER.id})
+    calls = blocking(poller, set())
+
+    await poller.run_once()
+    assert calls == {1: 1, 2: 1}
+    assert len(rec.sent) == 3
+
+
+async def test_can_notify_exception_counts_as_blocked(env, caplog):
+    store, provider, rec, poller = env
+    ok, broken = store.add(1, MOVIE), store.add(2, MOVIE)
+    provider.open.add(MOVIE.id)
+
+    def can_notify(chat_id: int) -> bool:
+        if chat_id == 2:
+            raise RuntimeError("settings unreadable")
+        return True
+
+    poller.can_notify = can_notify
+    with caplog.at_level("WARNING", logger="moviebot.poller"):
+        summary = await poller.run_once()
+
+    assert summary.errors == 0 and summary.notified == 1
+    assert [chat for chat, _, _ in rec.sent] == [1]
+    assert store.watches[ok.id].notified_at is not None
+    assert store.watches[broken.id].notified_at is None
+    assert any(r.levelname == "WARNING" and "can_notify" in r.getMessage() for r in caplog.records)

@@ -10,19 +10,20 @@ BookMyShow is the only provider for now; others (District, ...) plug in through
 2. `cp .env.example .env` and set `TELEGRAM_BOT_TOKEN`.
 3. `uv sync`
 4. `uv run python -m moviebot`
-5. Send `/start` to your bot. The bot never shows chat ids to users; it logs them instead
-   (`chat 123456 (name) started the bot`, and a warning for each denied chat). Put yours in
-   `ADMIN_CHAT_ID` (and `ALLOWED_CHAT_IDS` if you want to keep the bot private), then restart.
+5. Send `/start` to your bot. The bot never shows users their chat id; it logs it instead
+   (`chat 123456 (name) started the bot`). Put yours in `ADMIN_CHAT_ID` and restart. That
+   makes you the admin (see [Admin](#admin)). Until it is set, the bot logs a warning at
+   startup and admin commands are off.
 
 ## Configuration (`.env`)
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | required | Token from @BotFather |
-| `ADMIN_CHAT_ID` | unset | Chat that gets alerted when a provider keeps failing |
-| `ALLOWED_CHAT_IDS` | empty (anyone) | Comma-separated chat ids allowed to use the bot. Others get "Sorry, this is a private bot."; their id is in the server log |
-| `POLL_INTERVAL_MINUTES` | `10` | How often watched movies are checked |
-| `WINDOW_CHECK_MINUTES` | `3` | How often theatres with a "N min before each show" rule are re-checked near show time |
+| `ADMIN_CHAT_ID` | unset | The admin: runs the admin commands, approves access requests and gets alerted when a provider keeps failing |
+| `ALLOWED_CHAT_IDS` | empty | Chat ids that may always use the bot in private mode (unless blocked with `/deny`). If set, the bot starts private until `/access` says otherwise |
+| `POLL_INTERVAL_MINUTES` | `10` | How often watched movies are checked. `/settings` can override it |
+| `WINDOW_CHECK_MINUTES` | `3` | How often theatres with a "N min before each show" rule are re-checked near show time. `/settings` can override it |
 | `DB_PATH` | `data/moviebot.db` | SQLite file |
 
 ## Commands
@@ -71,6 +72,38 @@ Each favourite has its own rule, set from `/theatres` (or right after `/addtheat
 
 Changing `/city` keeps the old city's favourites; each city has its own list. Formats
 (IMAX, 4DX, ...) aren't filtered.
+
+## Admin
+
+The chat in `ADMIN_CHAT_ID` is the admin. Only the admin sees and can run these commands
+(others get "That command is only for the bot's admin."). The admin's command menu and
+`/help` list them too.
+
+- `/admin`: overview: access mode, users by status, recent access requests, the check
+  intervals and where they come from, and how many commands are edited.
+- `/users`: everyone who has used the bot, 8 per page, with status, active watches, last seen
+  and chat id, and [Allow] [Block] [Reset] buttons. Reset forgets your choice.
+- `/allow <chat id>`, `/deny <chat id>`: the same by chat id.
+- `/access`, `/access open`, `/access private`: who may use the bot.
+  - **Open** (default): anyone, except chats you blocked.
+  - **Private**: only you, `ALLOWED_CHAT_IDS` and chats you allowed. Anyone else is told
+    it's a private bot, and you get "<name> wants to use the bot." with [✓ Allow] [✕ Block]
+    buttons, at most once a day per chat. Switching from open to private allows everyone who
+    already used the bot and isn't blocked, so nobody is locked out by surprise.
+  - Blocked chats, and in private mode chats nobody allowed, also stop getting alerts. Their
+    watches and theatres are kept.
+- `/commands`: every user command with its name, menu text and flags, and buttons to hide it
+  (left out of menus and `/help`, still works when typed), make it 🔒 admin only (others can't
+  run it or press its buttons), or reset it. [Reset all] undoes every edit.
+- `/rename <command> <new name>`, e.g. `/rename watch follow`: users then see `/follow`, and
+  `/watch` keeps working. `/rename follow reset` goes back.
+- `/describe <command> <text>`: the command's menu text. `reset` restores the original.
+- `/settings`: how often the bot checks for openings and re-checks near show time. Pick a value
+  or [Use .env value]. Changes apply at once, no restart. Checking more often makes blocking
+  more likely.
+
+`/start` and `/help` can't be hidden or restricted, and admin commands can't be renamed. All
+of this is stored in the database, not `.env`.
 
 ## How bookings are detected, and limitations
 

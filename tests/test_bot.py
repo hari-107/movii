@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from telegram import CallbackQuery, Chat, Message, Update, User
+from telegram import BotCommandScopeChat, BotCommandScopeDefault, CallbackQuery, Chat, Message, MessageEntity, Update, User
+from telegram.ext import ApplicationHandlerStop
 
+from moviebot import access
 from moviebot import bot as botmod
 from moviebot.bot import (
     CALLBACK_DATA_LIMIT,
@@ -17,7 +19,6 @@ from moviebot.bot import (
     CB_RULE,
     CB_THEATRE,
     CB_WATCH,
-    COMMANDS,
     DENIED_TEXT,
     MAX_BUDGET_LINES,
     MAX_CHOICES,
@@ -51,7 +52,6 @@ from moviebot.bot import (
     favourites_summary,
     get_pending,
     help_text,
-    is_allowed,
     movie_label,
     movie_list_menu,
     movie_price_menu,
@@ -72,7 +72,9 @@ from moviebot.bot import (
     watch_line,
 )
 from moviebot.config import Config
-from moviebot.models import City, CityMovies, FavouriteTheatre, Movie, Theatre, Watch
+from moviebot.models import (
+    City, CityMovies, CommandOverride, FavouriteTheatre, Movie, Theatre, UserRecord, Watch,
+)
 from moviebot.poller import CycleSummary, Poller, WatchStatus
 from moviebot.providers.base import Provider, ProviderError
 from moviebot.storage import Store
@@ -206,12 +208,17 @@ def test_alert_payload_button_or_text():
     assert markup is None and "a=1&amp;b=2" in text
 
 
-def test_is_allowed():
-    open_cfg = Config(telegram_token="t")
-    assert is_allowed(open_cfg, 5)
-    cfg = Config(telegram_token="t", admin_chat_id=1, allowed_chat_ids=frozenset({2}))
-    assert is_allowed(cfg, 1) and is_allowed(cfg, 2)
-    assert not is_allowed(cfg, 3) and not is_allowed(cfg, None)
+def test_chat_allowed_uses_cached_state():
+    open_state = BotState(Config(telegram_token="t"))
+    assert open_state.mode == access.ACCESS_OPEN and botmod.chat_allowed(open_state, 5)
+    open_state.blocked = {5}
+    assert not botmod.chat_allowed(open_state, 5)
+    state = BotState(Config(telegram_token="t", admin_chat_id=1, allowed_chat_ids=frozenset({2})))
+    assert state.mode == access.ACCESS_PRIVATE  # ALLOWED_CHAT_IDS set and nothing stored
+    assert botmod.chat_allowed(state, 1) and botmod.chat_allowed(state, 2)
+    assert not botmod.chat_allowed(state, 3) and not botmod.chat_allowed(state, None)
+    state.allowed = {3}
+    assert botmod.chat_allowed(state, 3)
 
 
 def test_theatre_label_truncates():
@@ -425,10 +432,13 @@ def test_movies_messages_split():
 
 
 def test_commands_and_help():
-    names = [name for name, _ in COMMANDS]
+    commands = access.menu({}, for_admin=False)
+    names = [name for name, _ in commands]
     for name in ("addtheatre", "theatres", "cinemas", "movies", "check", "watch", "city"):
         assert name in names
-    assert all(len(desc) <= 256 and name.islower() for name, desc in COMMANDS)
+    assert all(len(desc) <= 256 and name.islower() for name, desc in commands)
+    # every command has a handler, and no handler is unreachable
+    assert set(botmod.COMMAND_HANDLERS) == access.RESERVED_NAMES
     text = help_text()
     for cmd in ("/addtheatre", "/theatres", "/cinemas", "/movies", "/watch", "/city"):
         assert cmd in text
@@ -474,9 +484,75 @@ class FakeStore:
         self.favourites = list(favourites or [])
         self.watches: list[Watch] = []
         self.budget_result: bool | None = None  # force set_movie_budget's return value
+        self.users: dict[int, UserRecord] = {}
+        self.settings: dict[str, str] = {}
+        self.overrides: dict[str, CommandOverride] = {}
+
+    # --- admin data, like Store's v5 methods ---
+
+    def touch_user(self, chat_id, name, username):
+        now = _now_iso()
+        user = self.users.get(chat_id)
+        if user is None:
+            user = UserRecord(chat_id, name, username, access.USER_UNKNOWN, now, now)
+        else:
+            user = dataclasses.replace(
+                user, name=name or user.name, username=username or user.username, last_seen=now
+            )
+        self.users[chat_id] = user
+        return user
+
+    def get_user(self, chat_id):
+        return self.users.get(chat_id)
+
+    def list_users(self):
+        return sorted(self.users.values(), key=lambda u: (u.last_seen, -u.chat_id), reverse=True)
+
+    def set_user_status(self, chat_id, status):
+        if status not in access.USER_STATUSES:
+            raise ValueError(status)
+        now = _now_iso()
+        user = self.users.get(chat_id) or UserRecord(chat_id, None, None, access.USER_UNKNOWN, now, now)
+        self.users[chat_id] = dataclasses.replace(user, status=status)
+        return self.users[chat_id]
+
+    def user_ids_with_status(self, status):
+        return {u.chat_id for u in self.users.values() if u.status == status}
+
+    def mark_access_requested(self, chat_id, when=None):
+        if chat_id in self.users:
+            self.users[chat_id] = dataclasses.replace(self.users[chat_id], requested_at=when or _now_iso())
+
+    def get_setting(self, key):
+        return self.settings.get(key)
+
+    def set_setting(self, key, value):
+        if value is None:
+            self.settings.pop(key, None)
+        else:
+            self.settings[key] = value
+
+    def list_command_overrides(self):
+        return dict(self.overrides)
+
+    def set_command_override(self, override):
+        if override == CommandOverride(override.command):
+            self.overrides.pop(override.command, None)
+        else:
+            self.overrides[override.command] = override
+
+    def clear_command_overrides(self, command=None):
+        if command is None:
+            count = len(self.overrides)
+            self.overrides.clear()
+            return count
+        return 1 if self.overrides.pop(command, None) else 0
 
     def get_user_city(self, chat_id, provider):
         return self.city
+
+    def set_user_city(self, chat_id, provider, city):
+        self.city = city
 
     def list_favourites(self, chat_id, provider, city_code):
         return list(self.favourites)
@@ -543,6 +619,10 @@ class FakeStore:
         ]
 
 
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 class FakeProvider(Provider):
     name = "bookmyshow"
     display_name = "BookMyShow"
@@ -582,19 +662,52 @@ class FakePoller:
         return [self.statuses.get(i, WatchStatus(i, "not_open", f"⏳ watch {i}: not open yet")) for i in watch_ids]
 
 
+class FakeJob:
+    def __init__(self, callback, interval, first, name):
+        self.callback, self.interval, self.first, self.name = callback, interval, first, name
+        self.removed = False
+
+    def schedule_removal(self):
+        self.removed = True
+
+
+class FakeJobQueue:
+    def __init__(self):
+        self.all: list[FakeJob] = []
+
+    def run_repeating(self, callback, interval, first=None, name=None):
+        job = FakeJob(callback, interval, first, name)
+        self.all.append(job)
+        return job
+
+    def get_jobs_by_name(self, name):
+        return [j for j in self.all if j.name == name and not j.removed]
+
+
 def make_env(store=None, provider=None, poller=None, config=None):
     state = BotState(config or Config(telegram_token="t"))
     state.store = store or FakeStore()
     state.providers = {"bookmyshow": provider or FakeProvider()}
     state.poller = poller
-    context = SimpleNamespace(bot_data={"state": state}, chat_data={}, args=[])
-    return state, context, FakeBot()
+    bot = FakeBot()
+    context = SimpleNamespace(
+        bot_data={"state": state}, chat_data={}, args=[], bot=bot, job_queue=FakeJobQueue()
+    )
+    return state, context, bot
 
 
-def _message(bot: FakeBot, chat_id: int = CHAT_ID, text: str = "/x") -> Message:
-    chat = Chat(id=chat_id, type="private", first_name="Asha", username="asha")
-    user = User(id=chat_id, is_bot=False, first_name="Asha", username="asha")
-    msg = Message(message_id=1, date=datetime.now(timezone.utc), chat=chat, from_user=user, text=text)
+def _message(
+    bot: FakeBot, chat_id: int = CHAT_ID, text: str = "/x", first_name: str = "Asha",
+    username: str | None = "asha",
+) -> Message:
+    chat = Chat(id=chat_id, type="private", first_name=first_name, username=username)
+    user = User(id=chat_id, is_bot=False, first_name=first_name, username=username)
+    first = text.split()[0] if text.split() else ""
+    entities = [MessageEntity(MessageEntity.BOT_COMMAND, 0, len(first))] if first.startswith("/") else []
+    msg = Message(
+        message_id=1, date=datetime.now(timezone.utc), chat=chat, from_user=user, text=text,
+        entities=entities,
+    )
     msg.set_bot(bot)
     return msg
 
@@ -605,8 +718,8 @@ def command_update(bot: FakeBot, chat_id: int = CHAT_ID) -> Update:
     return update
 
 
-def callback_update(bot: FakeBot, data: str) -> Update:
-    msg = _message(bot)
+def callback_update(bot: FakeBot, data: str, chat_id: int = CHAT_ID) -> Update:
+    msg = _message(bot, chat_id)
     query = CallbackQuery(id="q", from_user=msg.from_user, chat_instance="ci", message=msg, data=data)
     query.set_bot(bot)
     update = Update(update_id=2, callback_query=query)
@@ -1199,3 +1312,602 @@ async def test_watch_pick_without_favourites_has_no_budget_button():
     token = put_pending(context.chat_data, CB_WATCH, [MOVIE], provider="bookmyshow", city=CITY)
     await botmod.on_watch_pick(callback_update(bot, encode_callback(CB_WATCH, token, 0)), context)
     assert bot.last("send_message").get("reply_markup") is None
+
+
+# --- admin: gate, dispatch, menus and admin commands ------------------------------------------
+
+ADMIN_ID = 111
+ADMIN_CONFIG = Config(telegram_token="t", admin_chat_id=ADMIN_ID)
+
+
+def admin_env(config=ADMIN_CONFIG, store=None, poller=None):
+    state, context, bot = make_env(store=store, config=config, poller=poller)
+    botmod.reload_access(state)
+    return state, context, bot
+
+
+_update_ids = iter(range(1000, 10**6))
+
+
+async def send(context, bot, text, chat_id=CHAT_ID, first_name="Asha", username="asha") -> bool:
+    """Run a message through gate then dispatch, as the Application would. False if gate stopped it."""
+    update = Update(update_id=next(_update_ids), message=_message(bot, chat_id, text, first_name, username))
+    update.set_bot(bot)
+    try:
+        await botmod.gate(update, context)
+    except ApplicationHandlerStop:
+        return False
+    await botmod.dispatch(update, context)
+    return True
+
+
+async def press(context, bot, data, chat_id=CHAT_ID) -> bool:
+    """Run a button press through gate, then the handler build_app routes it to."""
+    update = callback_update(bot, data, chat_id)
+    try:
+        await botmod.gate(update, context)
+    except ApplicationHandlerStop:
+        return False
+    handlers = {
+        botmod.CB_USERS: botmod.on_users_button,
+        botmod.CB_COMMANDS: botmod.on_commands_button,
+        botmod.CB_SETTINGS: botmod.on_settings_button,
+        botmod.CB_ACCESS_REQUEST: botmod.on_access_request,
+    }
+    handler = handlers.get(data.split(":", 1)[0])
+    if handler is not None:
+        await handler(update, context)
+    return True
+
+
+def answers(bot) -> list[str]:
+    return [kw.get("text") for name, kw in bot.calls if name == "answer_callback_query"]
+
+
+def private(store: FakeStore) -> FakeStore:
+    store.set_setting(access.ACCESS_MODE_KEY, access.ACCESS_PRIVATE)
+    return store
+
+
+async def test_gate_admin_always_passes_and_is_recorded():
+    store = private(FakeStore())
+    store.set_user_status(ADMIN_ID, access.USER_BLOCKED)  # can't lock the admin out
+    state, context, bot = admin_env(store=store)
+    assert await send(context, bot, "/admin", ADMIN_ID, "Owner", None)
+    assert bot.texts()[-1].startswith("<b>Admin</b>")
+    assert store.users[ADMIN_ID].name == "Owner"
+    assert await press(context, bot, "as:mode:o", ADMIN_ID)
+
+
+async def test_gate_blocked_is_denied_even_in_open_mode():
+    store = FakeStore()
+    store.set_user_status(CHAT_ID, access.USER_BLOCKED)
+    state, context, bot = admin_env(store=store)
+    assert state.mode == access.ACCESS_OPEN
+    assert not await send(context, bot, "/list")
+    assert not await send(context, bot, "hello")
+    assert bot.texts() == [DENIED_TEXT]  # told once, and no request to the admin
+    assert not await press(context, bot, "w:tok:0")
+    assert answers(bot) == [None]
+    assert botmod.chat_allowed(state, 5)  # everyone else is in
+
+
+async def test_gate_denied_still_records_the_chat_and_survives_store_errors(caplog):
+    store = FakeStore()
+    def boom(*args):
+        raise RuntimeError("db locked")
+    store.touch_user = boom
+    _, context, bot = admin_env(store=store)
+    with caplog.at_level(logging.ERROR, logger="moviebot.bot"):
+        assert await send(context, bot, "/list")
+    assert "Could not record chat" in caplog.text
+    assert bot.texts() == ["You're not watching anything. Use /watch <i>movie</i>."]
+
+
+async def test_private_mode_asks_admin_once_a_day():
+    store = private(FakeStore())
+    state, context, bot = admin_env(store=store)
+    assert not await send(context, bot, "/list", first_name="Asha <3")
+    assert bot.calls[0][1]["text"] == botmod.ASKED_ADMIN_TEXT
+    request = bot.calls[1][1]
+    assert request["chat_id"] == ADMIN_ID
+    assert request["text"] == "Asha &lt;3 (@asha) wants to use the bot."
+    assert [[b.text for b in row] for row in request["reply_markup"].inline_keyboard] == [["✓ Allow", "✕ Block"]]
+    assert _datas(request["reply_markup"]) == [f"ar:a:{CHAT_ID}", f"ar:b:{CHAT_ID}"]
+    assert store.users[CHAT_ID].requested_at is not None
+
+    # within 24 h: silence
+    assert not await send(context, bot, "hello again")
+    assert len(bot.calls) == 2
+    # a day later: asked again
+    old = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat(timespec="seconds")
+    store.users[CHAT_ID] = dataclasses.replace(store.users[CHAT_ID], requested_at=old)
+    assert not await send(context, bot, "hello")  # Telegram now reports the name as "Asha"
+    assert bot.texts("send_message")[-2:] == [botmod.ASKED_ADMIN_TEXT, "Asha (@asha) wants to use the bot."]
+
+
+async def test_private_mode_without_admin_says_private_once():
+    store = private(FakeStore())
+    _, context, bot = admin_env(config=Config(telegram_token="t"), store=store)
+    for _ in range(2):
+        assert not await send(context, bot, "/list")
+    assert bot.texts() == [DENIED_TEXT]
+
+
+async def test_access_request_buttons_allow_or_block_and_refresh_cache():
+    store = private(FakeStore())
+    state, context, bot = admin_env(store=store)
+    await send(context, bot, "/list")
+    assert await press(context, bot, f"ar:a:{CHAT_ID}", ADMIN_ID)
+    assert store.users[CHAT_ID].status == access.USER_ALLOWED and CHAT_ID in state.allowed
+    assert bot.last("edit_message_text")["text"].startswith("Allowed Asha (@asha).")
+    assert bot.last("send_message") == {"chat_id": CHAT_ID, "text": botmod.LET_IN_TEXT}
+    assert await send(context, bot, "/list")
+    assert bot.texts()[-1].startswith("You're not watching anything")
+
+    assert await press(context, bot, f"ar:b:{CHAT_ID}", ADMIN_ID)
+    assert CHAT_ID in state.blocked and CHAT_ID not in state.allowed
+    assert bot.last("edit_message_text")["text"].startswith("Blocked Asha (@asha).")
+    assert not await send(context, bot, "/list")
+    # malformed, and the admin's own id
+    await press(context, bot, "ar:x:1", ADMIN_ID)
+    assert bot.last("edit_message_text")["text"] == botmod.STALE_BUTTON_TEXT
+    await press(context, bot, f"ar:b:{ADMIN_ID}", ADMIN_ID)
+    assert ADMIN_ID not in state.blocked
+
+
+async def test_gate_unknown_and_admin_only_commands():
+    store = FakeStore()
+    store.set_command_override(CommandOverride("watch", admin_only=True))
+    _, context, bot = admin_env(store=store)
+    assert not await send(context, bot, "/nope")
+    assert bot.texts()[-1] == botmod.UNKNOWN_COMMAND_TEXT
+    for command in ("/admin", "/users", "/settings", "/watch Dune"):
+        assert not await send(context, bot, command)
+        assert bot.texts()[-1] == botmod.ADMIN_ONLY_TEXT
+    # the admin may run the restricted user command
+    assert await send(context, bot, "/watch", ADMIN_ID)
+    assert bot.texts()[-1] == "Which movie? Use /watch <i>movie name</i>."
+    assert await send(context, bot, "/start")  # always works
+
+
+async def test_alias_dispatches_and_canonical_still_works():
+    _, context, bot = admin_env()
+    assert await send(context, bot, "/rename list mine", ADMIN_ID)  # args from dispatch
+    assert bot.texts()[-1] == "Users now see /mine; /list still works too."
+    for command in ("/mine", "/Mine@some_bot", "/list"):
+        assert await send(context, bot, command)
+        assert bot.texts()[-1] == "You're not watching anything. Use /watch <i>movie</i>."
+    # an alias passes its words on as context.args
+    assert await send(context, bot, "/rename city place", ADMIN_ID)
+    assert await send(context, bot, "/place Bengaluru")
+    assert bot.texts()[-1].startswith("City set to <b>Bengaluru</b>")
+
+
+async def test_dispatch_ignores_updates_gate_did_not_approve():
+    _, context, bot = admin_env()
+    update = command_update(bot)
+    await botmod.dispatch(update, context)  # gate never ran
+    assert bot.calls == []
+
+
+async def test_restricted_command_buttons_refused_for_non_admin():
+    store = FakeStore()
+    store.set_command_override(CommandOverride("theatres", admin_only=True))
+    _, context, bot = admin_env(store=store)
+    for data in ("r:tok:0:p", "mb:tok"):
+        assert not await press(context, bot, data)
+    assert answers(bot) == [botmod.ADMIN_ONLY_BUTTON_TEXT] * 2
+    assert await press(context, bot, "w:tok:0")  # other buttons still work
+    assert await press(context, bot, "r:tok:0:p", ADMIN_ID)
+
+
+async def test_admin_buttons_refused_for_non_admin():
+    store = FakeStore()
+    state, context, bot = admin_env(store=store)
+    for data in ("au:tok:0:b", "ac:tok:0:h", "as:0:1", "as:mode:p", f"ar:a:{CHAT_ID}"):
+        assert not await press(context, bot, data)
+    assert answers(bot) == [botmod.ADMIN_ONLY_BUTTON_TEXT] * 5
+    assert store.overrides == {} and store.settings == {} and state.allowed == set()
+
+
+async def test_no_admin_mode_admin_commands_off_and_startup_warning(caplog, tmp_path):
+    _, context, bot = admin_env(config=Config(telegram_token="t"))
+    assert not await send(context, bot, "/admin")
+    assert bot.texts()[-1] == botmod.ADMIN_ONLY_TEXT
+    with caplog.at_level(logging.WARNING, logger="moviebot.bot"):
+        botmod.build_app(Config(telegram_token="123:dummy", db_path=str(tmp_path / "x.db")))
+    [record] = [r for r in caplog.records if "ADMIN_CHAT_ID is not set" in r.getMessage()]
+    assert record.levelno == logging.WARNING
+    assert "copy your chat id from the 'started the bot' log line into .env" in record.getMessage()
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="moviebot.bot"):
+        botmod.build_app(Config(telegram_token="123:dummy", db_path=str(tmp_path / "x.db"), admin_chat_id=1))
+    assert "ADMIN_CHAT_ID is not set" not in caplog.text
+
+
+def _menu_overrides() -> dict[str, CommandOverride]:
+    return {
+        "cinemas": CommandOverride("cinemas", hidden=True),
+        "check": CommandOverride("check", admin_only=True),
+        "watch": CommandOverride("watch", alias="follow", description="Follow a movie"),
+    }
+
+
+async def test_refresh_menus_user_and_admin_scopes():
+    state, _, bot = admin_env()
+    state.overrides = _menu_overrides()
+    await botmod.refresh_menus(bot, state)
+    user_call, admin_call = [kw for name, kw in bot.calls if name == "set_my_commands"]
+    assert user_call["scope"] == BotCommandScopeDefault()
+    assert admin_call["scope"] == BotCommandScopeChat(ADMIN_ID)
+    user = {c.command: c.description for c in user_call["commands"]}
+    admin = {c.command: c.description for c in admin_call["commands"]}
+    assert "cinemas" not in user and "check" not in user and "admin" not in user
+    assert user["follow"] == "Follow a movie" and "watch" not in user
+    assert "cinemas" not in admin and admin["check"].startswith("🔒 ")
+    assert all(spec.name in admin for spec in access.ADMIN_COMMANDS)
+
+    no_admin = BotState(Config(telegram_token="t"))
+    bot = FakeBot()
+    await botmod.refresh_menus(bot, no_admin)
+    [(name, kw)] = bot.calls
+    assert kw["scope"] == BotCommandScopeDefault()
+
+
+async def test_help_for_user_and_admin():
+    state, context, bot = admin_env()
+    state.overrides = _menu_overrides()
+    await botmod.cmd_help(command_update(bot), context)
+    user_text = bot.texts()[-1]
+    assert "/follow - Follow a movie" in user_text and "/watch -" not in user_text
+    assert "/cinemas -" not in user_text and "/check -" not in user_text and "/admin" not in user_text
+    await botmod.cmd_help(command_update(bot, ADMIN_ID), context)
+    admin_text = bot.texts()[-1]
+    assert "/check - 🔒 Check your movies right now" in admin_text
+    assert "/cinemas -" not in admin_text
+    assert "<b>Admin</b>" in admin_text and "/settings - Admin: how often the bot checks" in admin_text
+    assert help_text() == help_text({}, for_admin=False) and "/admin" not in help_text()
+
+
+def _users_store(count: int) -> FakeStore:
+    store = FakeStore()
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for i in range(count):
+        seen = (base + timedelta(days=i)).isoformat()
+        store.users[1000 + i] = UserRecord(1000 + i, f"User {i}", f"u{i}" if i % 2 else None, access.USER_UNKNOWN, seen, seen, active_watches=i % 3)
+    seen = (base + timedelta(days=count)).isoformat()
+    store.users[ADMIN_ID] = UserRecord(ADMIN_ID, "Owner", None, access.USER_UNKNOWN, seen, seen)
+    return store
+
+
+async def test_users_paging_buttons_and_chat_ids():
+    store = _users_store(10)  # 11 rows with the admin: two pages
+    state, context, bot = admin_env(store=store)
+    await botmod.cmd_users(command_update(bot, ADMIN_ID), context)
+    sent = bot.last("send_message")
+    text, rows = sent["text"], sent["reply_markup"].inline_keyboard
+    assert "<b>Users</b> (11) · page 1 of 2" in text
+    assert "1. <b>Owner</b> · 👑 admin" in text  # newest first; the admin has no buttons
+    assert "2. <b>User 9</b> (@u9) · ❔ unknown" in text and "<code>1009</code>" in text
+    assert "0 watches · last seen 10 Dec 2026" in text
+    assert "9. " not in text  # 8 per page
+    assert len(rows) == 8  # 7 users with buttons + navigation
+    assert [b.text for b in rows[0]] == ["2. Allow", "Block", "Reset"]
+    assert [b.text for b in rows[-1]] == ["Next ›"]
+    assert all(len(d.encode()) <= CALLBACK_DATA_LIMIT for d in _datas(sent["reply_markup"]))
+    assert all(f"<code>{ADMIN_ID}</code>" in text for _ in [0])
+
+    await press(context, bot, rows[-1][0].callback_data, ADMIN_ID)
+    page2 = bot.last("edit_message_text")
+    assert "page 2 of 2" in page2["text"] and "9. <b>User 2</b>" in page2["text"] and "11. <b>User 0</b>" in page2["text"]
+    rows2 = page2["reply_markup"].inline_keyboard
+    assert [b.text for b in rows2[-1]] == ["‹ Prev"] and len(rows2) == 4
+
+    # Block User 1 (row 10, the second on page 2): stored, cached, redrawn on the same page
+    await press(context, bot, rows2[1][1].callback_data, ADMIN_ID)
+    assert store.users[1001].status == access.USER_BLOCKED and 1001 in state.blocked
+    redraw = bot.last("edit_message_text")
+    assert redraw["text"].startswith("User 1 (@u1): ⛔ blocked.")
+    assert "page 2 of 2" in redraw["text"] and "10. <b>User 1</b> (@u1) · ⛔ blocked" in redraw["text"]
+    assert redraw["reply_markup"].inline_keyboard[1][1].text == "✓ Block"
+    rows2 = redraw["reply_markup"].inline_keyboard
+    await press(context, bot, rows2[1][0].callback_data, ADMIN_ID)  # Allow
+    assert 1001 in state.allowed and 1001 not in state.blocked
+    rows2 = bot.last("edit_message_text")["reply_markup"].inline_keyboard
+    await press(context, bot, rows2[1][2].callback_data, ADMIN_ID)  # Reset
+    assert store.users[1001].status == access.USER_UNKNOWN and 1001 not in state.allowed
+
+    # old buttons are retired after a redraw
+    await press(context, bot, rows[0][1].callback_data, ADMIN_ID)
+    assert bot.last("edit_message_text")["text"].startswith(botmod.LIST_EXPIRED_TEXT)
+    assert store.users[1009].status == access.USER_UNKNOWN
+
+    # nobody else sees chat ids
+    bot.calls.clear()
+    assert not await send(context, bot, "/users")
+    await botmod.cmd_help(command_update(bot), context)
+    assert not any(str(uid) in t for t in bot.texts() for uid in store.users)
+
+
+async def test_allow_and_deny_commands():
+    state, context, bot = admin_env()
+    for command in ("/allow", "/allow abc", "/allow 1 2", "/deny 12x"):
+        await send(context, bot, command, ADMIN_ID)
+        assert bot.texts()[-1].startswith("Use /")
+    await send(context, bot, f"/deny {ADMIN_ID}", ADMIN_ID)
+    assert "your own chat id" in bot.texts()[-1] and ADMIN_ID not in state.blocked
+    await send(context, bot, "/allow 555", ADMIN_ID)
+    assert bot.texts()[-1] == "Allowed <code>555</code>." and 555 in state.allowed
+    await send(context, bot, "/deny -100123", ADMIN_ID)
+    assert bot.texts()[-1] == "Blocked <code>-100123</code>." and -100123 in state.blocked
+    await send(context, bot, f"/deny {CHAT_ID}")  # Asha is seen first
+    await send(context, bot, f"/deny {CHAT_ID}", ADMIN_ID)
+    assert bot.texts()[-1] == f"Blocked Asha (@asha) (<code>{CHAT_ID}</code>)."
+
+
+async def test_access_open_to_private_allows_existing_users():
+    store = _users_store(3)
+    store.set_user_status(1001, access.USER_BLOCKED)
+    state, context, bot = admin_env(store=store)
+    await send(context, bot, "/access", ADMIN_ID)
+    sent = bot.last("send_message")
+    assert "<b>Access</b>: open" in sent["text"]
+    assert _datas(sent["reply_markup"]) == ["as:mode:o", "as:mode:p"]
+    assert _button_texts(sent["reply_markup"]) == ["✓ Open", "Private"]
+
+    await send(context, bot, "/access private", ADMIN_ID)
+    assert bot.texts()[-1] == "The bot is now private. 2 existing users were allowed; block anyone with /users."
+    assert state.mode == access.ACCESS_PRIVATE and store.settings[access.ACCESS_MODE_KEY] == "private"
+    assert store.users[1000].status == store.users[1002].status == access.USER_ALLOWED
+    assert store.users[1001].status == access.USER_BLOCKED
+    assert store.users[ADMIN_ID].status == access.USER_UNKNOWN  # the admin needs no entry
+    assert state.allowed == {1000, 1002}
+
+    await press(context, bot, "as:mode:o", ADMIN_ID)
+    assert state.mode == access.ACCESS_OPEN
+    assert bot.last("edit_message_text")["text"].startswith("The bot is now open")
+    store.users[1003] = UserRecord(1003, None, None, access.USER_UNKNOWN, "2026-12-01T00:00:00+00:00", "2026-12-01T00:00:00+00:00")
+    await press(context, bot, "as:mode:p", ADMIN_ID)
+    assert "1 existing user was allowed" in bot.last("edit_message_text")["text"]
+    await send(context, bot, "/access closed", ADMIN_ID)
+    assert bot.texts()[-1].startswith("Use /access open or /access private")
+
+
+def _button(markup, label: str) -> str:
+    return _data_for(markup, label)
+
+
+async def test_commands_toggles_reset_and_reset_all():
+    store = FakeStore()
+    state, context, bot = admin_env(store=store)
+    await send(context, bot, "/commands", ADMIN_ID)
+    sent = bot.last("send_message")
+    rows = sent["reply_markup"].inline_keyboard
+    assert len(rows) == len(access.USER_COMMANDS) + 1
+    assert [b.text for b in rows[1]] == ["2. Hide", "🔒 Admin only", "Reset"]
+    help_row = rows[[s.name for s in access.USER_COMMANDS].index("help")]
+    assert [b.text for b in help_row] == ["10. Reset"]  # help can't be hidden or restricted
+    assert [b.text for b in rows[-1]] == ["Reset all"]
+    assert "/rename" in sent["text"] and "/describe" in sent["text"]
+
+    await press(context, bot, rows[1][0].callback_data, ADMIN_ID)  # hide watch
+    assert store.overrides["watch"].hidden and state.overrides["watch"].hidden
+    edit = bot.last("edit_message_text")
+    assert edit["text"].startswith("/watch is hidden from menus and /help.")
+    assert "2. /watch - Watch a movie: /watch Dune · hidden" in edit["text"]
+    menus = [kw for name, kw in bot.calls if name == "set_my_commands"]
+    assert "watch" not in [c.command for c in menus[-2]["commands"]]
+
+    rows = edit["reply_markup"].inline_keyboard
+    assert [b.text for b in rows[1]] == ["2. Show", "🔒 Admin only", "Reset"]
+    await press(context, bot, rows[1][1].callback_data, ADMIN_ID)  # admin only
+    assert store.overrides["watch"] == CommandOverride("watch", hidden=True, admin_only=True)
+    edit = bot.last("edit_message_text")
+    assert "· hidden, 🔒 admin only" in edit["text"]
+    rows = edit["reply_markup"].inline_keyboard
+    assert rows[1][1].text == "Everyone"
+    await press(context, bot, rows[1][2].callback_data, ADMIN_ID)  # reset
+    assert "watch" not in store.overrides and "watch" not in state.overrides
+
+    rows = bot.last("edit_message_text")["reply_markup"].inline_keyboard
+    await press(context, bot, rows[0][0].callback_data, ADMIN_ID)  # hide city
+    rows = bot.last("edit_message_text")["reply_markup"].inline_keyboard
+    await press(context, bot, rows[2][1].callback_data, ADMIN_ID)  # list admin-only
+    assert set(store.overrides) == {"city", "list"}
+    rows = bot.last("edit_message_text")["reply_markup"].inline_keyboard
+    await press(context, bot, rows[-1][0].callback_data, ADMIN_ID)
+    assert store.overrides == {} and state.overrides == {}
+    assert bot.last("edit_message_text")["text"].startswith("Every command is back to how it was built (2 edits undone).")
+
+    # a retired list redraws instead of acting
+    await press(context, bot, rows[0][0].callback_data, ADMIN_ID)
+    assert bot.last("edit_message_text")["text"].startswith(botmod.LIST_EXPIRED_TEXT)
+    assert store.overrides == {}
+
+
+async def test_rename_validation_and_merge():
+    store = FakeStore()
+    store.set_command_override(CommandOverride("watch", description="Follow a movie", hidden=True))
+    state, context, bot = admin_env(store=store)
+    cases = {
+        "/rename watch": "Use /rename",
+        "/rename nope x": "I don't know /nope.",
+        "/rename admin boss": "/admin can't be changed.",
+        "/rename watch city": "/city is already a command.",
+        "/rename watch Bad-Name": "Command names can use only",
+    }
+    for command, reply in cases.items():
+        await send(context, bot, command, ADMIN_ID)
+        assert bot.texts()[-1].startswith(reply), command
+    await send(context, bot, "/rename watch follow", ADMIN_ID)
+    assert bot.texts()[-1] == "Users now see /follow; /watch still works too."
+    assert store.overrides["watch"] == CommandOverride("watch", "follow", "Follow a movie", hidden=True)
+    assert state.overrides == store.overrides
+    assert [name for name, _ in bot.calls].count("set_my_commands") == 2
+    await send(context, bot, "/rename list follow", ADMIN_ID)
+    assert bot.texts()[-1] == "/follow is already the new name of /watch."
+    await send(context, bot, "/rename follow track", ADMIN_ID)  # by its current alias
+    assert store.overrides["watch"].alias == "track"
+    await send(context, bot, "/rename track reset", ADMIN_ID)
+    assert bot.texts()[-1] == "/watch has its original name again."
+    assert store.overrides["watch"] == CommandOverride("watch", None, "Follow a movie", hidden=True)
+    await send(context, bot, "/rename list list", ADMIN_ID)  # the canonical name also clears it
+    assert "list" not in store.overrides
+
+
+async def test_describe_set_and_reset():
+    store = FakeStore()
+    store.set_command_override(CommandOverride("watch", alias="follow"))
+    state, context, bot = admin_env(store=store)
+    await send(context, bot, "/describe watch", ADMIN_ID)
+    assert bot.texts()[-1].startswith("Use /describe")
+    await send(context, bot, "/describe follow   Get   an alert <now>", ADMIN_ID)
+    assert bot.texts()[-1] == "/follow now reads: Get an alert &lt;now&gt;"
+    assert store.overrides["watch"] == CommandOverride("watch", "follow", "Get an alert <now>")
+    menus = [kw for name, kw in bot.calls if name == "set_my_commands"]
+    assert ("follow", "Get an alert <now>") in [(c.command, c.description) for c in menus[-2]["commands"]]
+    await send(context, bot, "/describe watch " + "x" * 300, ADMIN_ID)
+    assert bot.texts()[-1] == "Telegram allows at most 256 characters."
+    await send(context, bot, "/describe watch reset", ADMIN_ID)
+    assert bot.texts()[-1] == "/follow has its original text again: Watch a movie: /watch Dune"
+    assert store.overrides["watch"] == CommandOverride("watch", alias="follow")
+
+
+async def test_settings_store_and_reschedule():
+    store = FakeStore()
+    poller = SimpleNamespace(window_interval=180.0)
+    config = Config(telegram_token="t", admin_chat_id=ADMIN_ID, poll_interval_minutes=10, window_check_minutes=3)
+    state, context, bot = admin_env(config=config, store=store, poller=poller)
+    jobs = context.job_queue
+    old_poll = jobs.run_repeating(botmod.poll_job, 600, 15, botmod.POLL_JOB)
+    old_window = jobs.run_repeating(botmod.window_job, 180, 60, botmod.WINDOW_JOB)
+
+    await send(context, bot, "/settings", ADMIN_ID)
+    sent = bot.last("send_message")
+    assert "Check for openings every</b>: 10 min (from .env)" in sent["text"]
+    assert "Near-showtime check every</b>: 3 min (from .env)" in sent["text"]
+    assert "🔄 ✓ Use .env value (10 min)" in _button_texts(sent["reply_markup"])
+
+    await press(context, bot, _button(sent["reply_markup"], "🔄 5 min"), ADMIN_ID)
+    assert store.settings["poll_interval_minutes"] == "5"
+    assert old_poll.removed and not old_window.removed
+    [poll] = jobs.get_jobs_by_name(botmod.POLL_JOB)
+    assert (poll.interval, poll.first, poll.callback) == (300, 15, botmod.poll_job)
+    edit = bot.last("edit_message_text")
+    assert edit["text"].startswith("Saved: check for openings every 5 min. Applied now.")
+    assert "5 min (set here; .env says 10 min)" in edit["text"]
+    assert "🔄 ✓ 5 min" in _button_texts(edit["reply_markup"])
+
+    await press(context, bot, _button(edit["reply_markup"], "⏱ 10 min"), ADMIN_ID)
+    assert store.settings["window_check_minutes"] == "10" and old_window.removed
+    [window] = jobs.get_jobs_by_name(botmod.WINDOW_JOB)
+    assert (window.interval, window.first, window.callback) == (600, 5, botmod.window_job)
+    assert poller.window_interval == 600
+
+    await press(context, bot, "as:1:d", ADMIN_ID)
+    assert "window_check_minutes" not in store.settings
+    [window] = jobs.get_jobs_by_name(botmod.WINDOW_JOB)
+    assert window.interval == 180 and poller.window_interval == 180
+    await press(context, bot, "as:0:99", ADMIN_ID)
+    assert bot.last("edit_message_text")["text"].startswith(botmod.STALE_BUTTON_TEXT)
+    assert store.settings == {"poll_interval_minutes": "5"}
+    # /admin shows where each value comes from
+    await send(context, bot, "/admin", ADMIN_ID)
+    overview = bot.texts()[-1]
+    assert "🔄 Check for openings every: 5 min (set here)" in overview
+    assert "⏱ Near-showtime check every: 3 min (from .env)" in overview
+    assert "/users" in overview and "/access" in overview and "/commands" in overview and "/settings" in overview
+
+
+def test_setting_value_uses_env_when_nothing_valid_is_stored():
+    store = FakeStore()
+    state = BotState(Config(telegram_token="t", poll_interval_minutes=12))
+    state.store = store
+    assert botmod.setting_value(state, access.POLL_INTERVAL) == (12, False)
+    store.settings["poll_interval_minutes"] = "1"  # below the spec's bounds
+    assert botmod.setting_value(state, access.POLL_INTERVAL) == (12, False)
+    store.settings["poll_interval_minutes"] = "12"  # same number, but set here
+    assert botmod.setting_value(state, access.POLL_INTERVAL) == (12, True)
+
+
+async def test_admin_overview_counts():
+    store = _users_store(4)
+    now = datetime.now(timezone.utc)
+    store.set_user_status(1000, access.USER_ALLOWED)
+    store.set_user_status(1001, access.USER_BLOCKED)
+    store.users[1002] = dataclasses.replace(store.users[1002], requested_at=(now - timedelta(days=1)).isoformat())
+    store.users[1003] = dataclasses.replace(store.users[1003], requested_at=(now - timedelta(days=9)).isoformat())
+    store.set_command_override(CommandOverride("watch", alias="follow"))
+    _, context, bot = admin_env(store=store)
+    await send(context, bot, "/admin", ADMIN_ID)
+    text = bot.texts()[-1]
+    assert "Access: open" in text
+    assert "Users: 4 (1 allowed, 1 blocked, 2 unknown); 1 access request in the last 7 days." in text
+    assert "Edited commands: 1." in text
+
+
+def test_admin_callbacks_fit_and_are_reserved():
+    token = new_token()
+    datas = [encode_callback(botmod.CB_USERS, token, 9999, a) for a in "abrp"]
+    datas += [encode_callback(botmod.CB_COMMANDS, token, 9, a) for a in "harx"]
+    datas += [encode_callback(botmod.CB_SETTINGS, 1, "d"), encode_callback(botmod.CB_ACCESS_REQUEST, "b", -1001234567890123)]
+    for data in datas:
+        assert len(data.encode()) <= CALLBACK_DATA_LIMIT
+        assert access.callback_command(data) == access.ADMIN
+
+
+async def test_post_init_wires_cache_poller_jobs_and_menus(monkeypatch):
+    store = private(FakeStore())
+    store.set_user_status(5, access.USER_ALLOWED)
+    store.set_user_status(6, access.USER_BLOCKED)
+    store.settings["poll_interval_minutes"] = "20"
+    store.settings["window_check_minutes"] = "5"
+    monkeypatch.setattr(botmod, "Store", lambda path: store)
+    monkeypatch.setattr(botmod, "build_providers", lambda: {"bookmyshow": FakeProvider()})
+    config = Config(telegram_token="t", admin_chat_id=ADMIN_ID, allowed_chat_ids=frozenset({7}))
+    state = BotState(config)
+    bot = FakeBot()
+    application = SimpleNamespace(bot_data={"state": state}, bot=bot, job_queue=FakeJobQueue())
+    await botmod.post_init(application)
+
+    assert isinstance(state.poller, Poller) and state.poller.window_interval == 300
+    can_notify = state.poller.can_notify
+    assert can_notify(ADMIN_ID) and can_notify(5) and can_notify(7)
+    assert not can_notify(6) and not can_notify(8)  # blocked; unknown in private mode
+    [poll] = application.job_queue.get_jobs_by_name(botmod.POLL_JOB)
+    [window] = application.job_queue.get_jobs_by_name(botmod.WINDOW_JOB)
+    assert (poll.interval, poll.first) == (1200, botmod.FIRST_POLL_DELAY_SECONDS)
+    assert (window.interval, window.first) == (300, botmod.FIRST_WINDOW_DELAY_SECONDS)
+    scopes = [kw["scope"] for name, kw in bot.calls if name == "set_my_commands"]
+    assert scopes == [BotCommandScopeDefault(), BotCommandScopeChat(ADMIN_ID)]
+    # the cache follows admin changes
+    store.set_user_status(8, access.USER_ALLOWED)
+    botmod.reload_access(state)
+    assert can_notify(8)
+
+
+def test_build_app_schedules_env_intervals_and_reschedules(tmp_path):
+    config = Config(
+        telegram_token="123:dummy", db_path=str(tmp_path / "x.db"), admin_chat_id=ADMIN_ID,
+        poll_interval_minutes=10, window_check_minutes=3,
+    )
+    app = botmod.build_app(config)
+    [poll] = app.job_queue.get_jobs_by_name(botmod.POLL_JOB)
+    [window] = app.job_queue.get_jobs_by_name(botmod.WINDOW_JOB)
+    assert poll.job.trigger.interval == timedelta(minutes=10)
+    assert window.job.trigger.interval == timedelta(minutes=3)
+    state = app.bot_data["state"]
+    state.store = FakeStore()
+    state.store.settings["poll_interval_minutes"] = "30"
+    assert botmod.apply_setting(app.job_queue, state, access.POLL_INTERVAL) == 30
+    [poll] = app.job_queue.get_jobs_by_name(botmod.POLL_JOB)
+    assert poll.job.trigger.interval == timedelta(minutes=30)
+    # one MessageHandler serves every command, aliases included
+    handlers = app.handlers[0]
+    assert sum(isinstance(h, botmod.MessageHandler) for h in handlers) == 1
+
+
+def test_real_poller_accepts_can_notify():
+    poller = Poller(FakeStore(), {}, None, None, window_interval=60, can_notify=lambda chat_id: chat_id != 6)
+    assert poller.can_notify(5) and not poller.can_notify(6)
