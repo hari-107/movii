@@ -37,11 +37,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
+import tempfile
 import time
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -49,12 +52,17 @@ from curl_cffi.curl import CurlError
 from curl_cffi.requests import AsyncSession
 
 from moviebot.models import BookingStatus, City, CityMovies, Movie, PriceBand, Show, Theatre, VenueShows
-from moviebot.providers.base import Provider, ProviderError
+from moviebot.providers.base import Provider, ProviderBlocked, ProviderError
 
 log = logging.getLogger(__name__)
 
 BASE = "https://in.bookmyshow.com"
 REGIONS_URL = BASE + "/api/explore/v1/discover/regions"
+# City list shipped with the bot, used when the live list can't be fetched (e.g. Cloudflare
+# blocks the server). Refresh it with `uv run python -m moviebot.update_cities`.
+BUNDLED_CITIES_PATH = Path(__file__).with_name("bookmyshow_cities.json")
+REGIONS_SNAPSHOT_NAME = "bookmyshow_regions.json"  # last good live list, in the data dir
+REGIONS_RETRY_SECONDS = 3600.0  # while on a saved list, try the live list again this often
 LISTING_URL = BASE + "/api/explore/v1/discover/{kind}-{slug}"  # kind: movies | upcoming-movies
 SEARCH_URL = BASE + "/api/v1/search/dynamic"
 SHOWTIMES_URL = BASE + "/api/movies-data/v5/showtimes-by-event/primary-dynamic"
@@ -198,7 +206,7 @@ def parse_json_response(
 ) -> Any:
     """Decode a JSON API response or raise ProviderError saying why we can't."""
     if is_cloudflare_challenge(text, cf_mitigated):
-        raise ProviderError(f"{what}: blocked by Cloudflare challenge (HTTP {status})")
+        raise ProviderBlocked(f"{what}: blocked by Cloudflare challenge (HTTP {status})")
     try:
         data = json.loads(text)
     except ValueError:
@@ -236,6 +244,51 @@ def parse_regions(data: Any) -> list[Region]:
     if not out:
         raise ProviderError("regions: no cities in response")
     return out
+
+
+def regions_to_data(regions: Iterable[Region]) -> dict:
+    """Region list -> the regions endpoint's shape (only the fields parse_regions reads)."""
+    return {
+        "BookMyShow": {
+            "TopCities": [],
+            "OtherCities": [
+                {
+                    "RegionCode": r.city.code,
+                    "RegionName": r.city.name,
+                    "RegionSlug": r.city.slug,
+                    "Alias": list(r.aliases),
+                }
+                for r in regions
+            ],
+        }
+    }
+
+
+def write_regions(path: Path, regions: Iterable[Region]) -> None:
+    """Save a city list atomically (a crash mid-write can't leave a half-written file)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(regions_to_data(regions), f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_regions(path: Path) -> list[Region]:
+    """A saved city list, or [] if it's missing or unreadable (logged)."""
+    try:
+        return parse_regions(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, ProviderError) as e:
+        log.warning("Ignoring unreadable BookMyShow city list %s: %s", path, e)
+        return []
 
 
 def _score_city(region: Region, q: str, raw_code: str) -> int | None:
@@ -732,12 +785,18 @@ class BookMyShowProvider(Provider):
         min_interval: float = 1.0,
         listing_ttl: float = 900.0,
         theatre_ttl: float = 12 * 3600.0,
+        regions_snapshot: str | os.PathLike | None = None,
     ) -> None:
         self._timeout = timeout
         self._min_interval = min_interval  # seconds between request starts, to stay polite
         self._listing_ttl = listing_ttl
         self._session: AsyncSession | None = None
         self._regions: list[Region] | None = None
+        # Where the last good live city list is saved; None = don't save one.
+        self._regions_snapshot = Path(regions_snapshot) if regions_snapshot else None
+        self._regions_live = False  # False while _regions came from a saved list
+        self._regions_retry_at = 0.0  # monotonic time to try the live list again
+        self._regions_error: ProviderError | None = None  # why the live list failed
         self._bms_id: str | None = None
         self._id_lock = asyncio.Lock()
         self._rate_lock = asyncio.Lock()
@@ -783,7 +842,7 @@ class BookMyShowProvider(Provider):
                 return self._bms_id
             r = await self._request(VISITOR_PAGE_URL.format(slug=city.slug))
             if is_cloudflare_challenge(r.text, r.headers.get("cf-mitigated")):
-                raise ProviderError(f"visitor id: blocked by Cloudflare challenge (HTTP {r.status_code})")
+                raise ProviderBlocked(f"visitor id: blocked by Cloudflare challenge (HTTP {r.status_code})")
             if r.status_code != 200:
                 raise ProviderError(f"visitor id: HTTP {r.status_code}")
             value = ""
@@ -831,13 +890,52 @@ class BookMyShowProvider(Provider):
 
     # ---- Provider API
 
+    def _saved_regions(self) -> list[Region]:
+        """The last good live list (if saved) plus the bundled list, deduped by code."""
+        merged: list[Region] = []
+        seen: set[str] = set()
+        sources = [self._regions_snapshot, BUNDLED_CITIES_PATH] if self._regions_snapshot else [BUNDLED_CITIES_PATH]
+        for path in sources:
+            for region in read_regions(path):
+                if region.city.code not in seen:
+                    seen.add(region.city.code)
+                    merged.append(region)
+        return merged
+
     async def _load_regions(self) -> list[Region]:
-        if self._regions is None:
-            self._regions = parse_regions(await self._get_json(REGIONS_URL, what="regions"))
-        return self._regions
+        """The live city list, cached. If it can't be fetched (e.g. Cloudflare blocks the
+        server), fall back to a saved list and try the live one again an hour later."""
+        if self._regions is not None and (self._regions_live or time.monotonic() < self._regions_retry_at):
+            return self._regions
+        try:
+            regions = parse_regions(await self._get_json(REGIONS_URL, what="regions"))
+        except ProviderError as exc:
+            saved = self._regions if self._regions is not None else self._saved_regions()
+            if not saved:
+                raise
+            if self._regions is None:
+                log.warning(
+                    "BookMyShow city list unavailable (%s); using a saved list of %d cities", exc, len(saved)
+                )
+            self._regions, self._regions_live, self._regions_error = saved, False, exc
+            self._regions_retry_at = time.monotonic() + REGIONS_RETRY_SECONDS
+            return saved
+        if self._regions is not None and not self._regions_live:
+            log.info("BookMyShow city list is reachable again")
+        self._regions, self._regions_live, self._regions_error = regions, True, None
+        if self._regions_snapshot is not None:
+            try:
+                write_regions(self._regions_snapshot, regions)
+            except OSError as e:
+                log.warning("Could not save BookMyShow city list to %s: %s", self._regions_snapshot, e)
+        return regions
 
     async def find_city(self, query: str) -> list[City]:
-        return match_cities(await self._load_regions(), query)
+        found = match_cities(await self._load_regions(), query)
+        if not found and not self._regions_live and self._regions_error is not None:
+            # The saved list may just lack this city, so don't claim it doesn't exist.
+            raise type(self._regions_error)(f"{self._regions_error}; {query[:40]!r} isn't in the saved city list")
+        return found
 
     async def _city_movies(self, city: City) -> CityMovies:
         """Now-showing and upcoming listings, each deduped in site order; cached per city.

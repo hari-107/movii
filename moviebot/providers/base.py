@@ -16,6 +16,14 @@ class ProviderError(Exception):
     """
 
 
+class ProviderBlocked(ProviderError):
+    """The provider's bot protection (e.g. a Cloudflare challenge) refused the request.
+
+    Retrying soon from the same server usually fails too. Cloud servers (datacenter IP
+    addresses) are the common cause; the same code usually works from a home connection.
+    """
+
+
 class Provider(ABC):
     name: str  # stable id stored in the DB, e.g. "bookmyshow"
     display_name: str  # shown to users, e.g. "BookMyShow"

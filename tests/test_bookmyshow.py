@@ -933,3 +933,107 @@ async def test_list_movies_failure_raises(provider, monkeypatch):
     monkeypatch.setattr(provider, "_api_get", fake_api_get)
     with pytest.raises(ProviderError):
         await provider.list_movies(BANG)
+
+
+# ---------------------------------------------------------------- city list fallback (Cloudflare)
+
+from moviebot.providers.base import ProviderBlocked  # noqa: E402
+
+BLOCKED = "regions: blocked by Cloudflare challenge (HTTP 403)"
+
+
+def _regions_blocked(provider, monkeypatch, calls=None):
+    async def fake_get_json(url, *, what, params=None, headers=None):
+        if calls is not None:
+            calls.append(url)
+        raise ProviderBlocked(BLOCKED)
+
+    monkeypatch.setattr(provider, "_get_json", fake_get_json)
+
+
+def _regions_live(provider, monkeypatch, data, calls=None):
+    async def fake_get_json(url, *, what, params=None, headers=None):
+        if calls is not None:
+            calls.append(url)
+        assert url == bms.REGIONS_URL
+        return data
+
+    monkeypatch.setattr(provider, "_get_json", fake_get_json)
+
+
+def test_cloudflare_page_raises_provider_blocked():
+    html = (FIXTURES / "cloudflare_challenge.html").read_text(encoding="utf-8")
+    with pytest.raises(ProviderBlocked):
+        bms.parse_json_response(403, html, what="regions")
+    assert issubclass(ProviderBlocked, ProviderError)  # existing handlers still catch it
+
+
+def test_bundled_city_list_parses():
+    codes = {r.city.code for r in bms.read_regions(bms.BUNDLED_CITIES_PATH)}
+    assert {"CHEN", "COIM", "BANG", "MUMBAI", "NCR"} <= codes
+
+
+async def test_find_city_uses_bundled_list_when_blocked(monkeypatch, caplog):
+    provider = bms.BookMyShowProvider()
+    calls: list[str] = []
+    _regions_blocked(provider, monkeypatch, calls)
+    assert await provider.find_city("chennai") == [City("CHEN", "Chennai", "chennai")]
+    assert (await provider.find_city("madras"))[0].code == "CHEN"
+    assert (await provider.find_city("coimbatore"))[0].code == "COIM"
+    assert "using a saved list" in caplog.text
+    assert calls == [bms.REGIONS_URL]  # no retry until REGIONS_RETRY_SECONDS have passed
+
+
+async def test_find_city_not_in_saved_list_still_reports_block(monkeypatch):
+    provider = bms.BookMyShowProvider()
+    _regions_blocked(provider, monkeypatch)
+    with pytest.raises(ProviderBlocked, match="saved city list"):
+        await provider.find_city("udalguri")  # real city, but not in the bundled list
+
+
+async def test_live_city_list_is_snapshotted_and_used_later(monkeypatch, tmp_path):
+    snapshot = tmp_path / "data" / bms.REGIONS_SNAPSHOT_NAME
+    first = bms.BookMyShowProvider(regions_snapshot=snapshot)
+    _regions_live(first, monkeypatch, load("regions.json"))
+    assert (await first.find_city("udalguri"))[0].code in ("UDG", "UDGZ")
+    assert snapshot.exists()
+
+    # A later run on a blocked server falls back to the snapshot, so cities beyond the
+    # bundled list still resolve.
+    second = bms.BookMyShowProvider(regions_snapshot=snapshot)
+    _regions_blocked(second, monkeypatch)
+    assert (await second.find_city("udalguri"))[0].code in ("UDG", "UDGZ")
+    assert (await second.find_city("coimbatore"))[0].code == "COIM"  # bundled still merged in
+
+
+async def test_blocked_city_list_retries_live_after_an_hour(monkeypatch):
+    provider = bms.BookMyShowProvider()
+    calls: list[str] = []
+    _regions_blocked(provider, monkeypatch, calls)
+    await provider.find_city("chennai")
+    await provider.find_city("chennai")
+    assert len(calls) == 1
+
+    provider._regions_retry_at = 0.0  # pretend the hour has passed
+    _regions_live(provider, monkeypatch, load("regions.json"), calls)
+    assert (await provider.find_city("udalguri"))[0].code in ("UDG", "UDGZ")
+    assert len(calls) == 2 and provider._regions_live
+    await provider.find_city("chennai")
+    assert len(calls) == 2  # live list is cached for good
+
+
+async def test_unreadable_snapshot_is_ignored(monkeypatch, tmp_path, caplog):
+    snapshot = tmp_path / bms.REGIONS_SNAPSHOT_NAME
+    snapshot.write_text("{not json", encoding="utf-8")
+    provider = bms.BookMyShowProvider(regions_snapshot=snapshot)
+    _regions_blocked(provider, monkeypatch)
+    assert (await provider.find_city("chennai"))[0].code == "CHEN"
+    assert "unreadable" in caplog.text
+
+
+def test_write_regions_round_trip(tmp_path):
+    regions = bms.parse_regions(load("regions.json"))
+    path = tmp_path / "x" / "cities.json"
+    bms.write_regions(path, regions)
+    assert [r.city for r in bms.read_regions(path)] == [r.city for r in regions]
+    assert [p.name for p in path.parent.iterdir()] == ["cities.json"]  # no temp files left

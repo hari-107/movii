@@ -118,6 +118,13 @@ above, if they have favourite theatres and none of them is open yet).
   as failed, never as "not open". After 3 failing cycles in a row the admin gets one alert,
   and another when checks work again.
 - Alerts can be up to one poll interval late. Polling more often makes blocking more likely.
+- BookMyShow sits behind Cloudflare, which is much stricter with cloud servers (datacenter IP
+  addresses) than with home connections. If it blocks the server, users are told so, and the
+  admin's failure alert says it's a block. `/city` keeps working from a saved city list: the
+  one shipped in `moviebot/providers/bookmyshow_cities.json`, plus the last live list the bot
+  fetched (saved next to the database). Movie and showtime checks can't work while blocked;
+  run the bot from a home connection instead. To refresh the shipped list, run
+  `uv run python -m moviebot.update_cities` where BookMyShow works and commit the file.
 
 ## Tests
 

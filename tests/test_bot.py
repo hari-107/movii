@@ -1864,7 +1864,7 @@ async def test_post_init_wires_cache_poller_jobs_and_menus(monkeypatch):
     store.settings["poll_interval_minutes"] = "20"
     store.settings["window_check_minutes"] = "5"
     monkeypatch.setattr(botmod, "Store", lambda path: store)
-    monkeypatch.setattr(botmod, "build_providers", lambda: {"bookmyshow": FakeProvider()})
+    monkeypatch.setattr(botmod, "build_providers", lambda data_dir=None: {"bookmyshow": FakeProvider()})
     config = Config(telegram_token="t", admin_chat_id=ADMIN_ID, allowed_chat_ids=frozenset({7}))
     state = BotState(config)
     bot = FakeBot()
@@ -1911,3 +1911,32 @@ def test_build_app_schedules_env_intervals_and_reschedules(tmp_path):
 def test_real_poller_accepts_can_notify():
     poller = Poller(FakeStore(), {}, None, None, window_interval=60, can_notify=lambda chat_id: chat_id != 6)
     assert poller.can_notify(5) and not poller.can_notify(6)
+
+
+def test_provider_down_text_explains_blocks():
+    from moviebot.providers.base import ProviderBlocked
+
+    blocked = botmod.provider_down_text("BookMyShow", ProviderBlocked("regions: blocked by Cloudflare"))
+    assert "blocking requests from the server" in blocked and "admin" in blocked
+    plain = botmod.provider_down_text("BookMyShow", ProviderError("HTTP 500"))
+    assert plain == botmod.provider_down_text("BookMyShow")
+    assert "isn't responding" in plain
+
+
+async def test_city_command_says_when_blocked():
+    from moviebot.providers.base import ProviderBlocked
+
+    class BlockedProvider(FakeProvider):
+        async def find_city(self, query):
+            raise ProviderBlocked("regions: blocked by Cloudflare challenge (HTTP 403)")
+
+    _, context, bot = make_env(provider=BlockedProvider())
+    context.args = ["chennai"]
+    await botmod.cmd_city(command_update(bot), context)
+    assert "blocking requests from the server" in bot.texts()[-1]
+
+
+def test_data_dir_for(tmp_path):
+    assert botmod.data_dir_for(":memory:") is None
+    assert botmod.data_dir_for("") is None
+    assert botmod.data_dir_for(str(tmp_path / "moviebot.db")) == str(tmp_path)

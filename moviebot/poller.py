@@ -34,7 +34,7 @@ from moviebot.models import (
     Watch,
     price_ok,
 )
-from moviebot.providers.base import Provider, ProviderError
+from moviebot.providers.base import Provider, ProviderBlocked, ProviderError
 
 if TYPE_CHECKING:
     from moviebot.storage import Store
@@ -591,6 +591,7 @@ class _ProviderCycle:
     checks: int = 0
     errors: int = 0
     last_error: str = ""
+    blocked: bool = False  # a failure was the provider's bot protection (ProviderBlocked)
 
 
 TargetKey = tuple[str, str, str]  # (provider, city code, movie id)
@@ -889,6 +890,7 @@ class Poller:
             if stats is not None:
                 stats.errors += 1
                 stats.last_error = f"{type(exc).__name__}: {exc}"
+                stats.blocked = stats.blocked or isinstance(exc, ProviderBlocked)
             if isinstance(exc, ProviderError):
                 log.warning(
                     "%s check failed for %r in %s: %s",
@@ -1192,6 +1194,13 @@ class Poller:
                     f"({stats.errors} of {stats.checks} failed in the last one).\n"
                     f"Last error: <code>{html.escape(stats.last_error[:300])}</code>"
                 )
+                if stats.blocked:
+                    text += (
+                        f"\n{html.escape(display)}'s bot protection is refusing this server. "
+                        "That's common on cloud servers (datacenter IP addresses); the same bot "
+                        "usually works from a home connection. Checking less often (/settings) "
+                        "can help if the block is about request rate."
+                    )
                 # Claim before awaiting, so an overlapping pass can't send it twice.
                 self._alerted.add(name)
                 if not await self._send_admin(text):

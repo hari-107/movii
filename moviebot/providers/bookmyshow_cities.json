@@ -1,0 +1,123 @@
+{
+ "BookMyShow": {
+  "TopCities": [
+   {
+    "RegionCode": "MUMBAI",
+    "RegionName": "Mumbai",
+    "RegionSlug": "mumbai",
+    "Alias": [
+     "mumbai: western",
+     "mumbai: south & central",
+     "ulhasnagar",
+     "navi mumbai",
+     "kalyan",
+     "thane",
+     "bombay",
+     "mumbai"
+    ]
+   },
+   {
+    "RegionCode": "NCR",
+    "RegionName": "Delhi-NCR",
+    "RegionSlug": "national-capital-region-ncr",
+    "Alias": [
+     "gurugram (gurgaon)",
+     "kundli",
+     "pilkhuwa",
+     "ghaziabad",
+     "faridabad",
+     "noida",
+     "delhi",
+     "greater noida",
+     "delhi-ncr"
+    ]
+   },
+   {
+    "RegionCode": "BANG",
+    "RegionName": "Bengaluru",
+    "RegionSlug": "bengaluru",
+    "Alias": [
+     "bengaluru"
+    ]
+   },
+   {
+    "RegionCode": "HYD",
+    "RegionName": "Hyderabad",
+    "RegionSlug": "hyderabad",
+    "Alias": [
+     "hyderabad"
+    ]
+   },
+   {
+    "RegionCode": "CHD",
+    "RegionName": "Chandigarh",
+    "RegionSlug": "chandigarh",
+    "Alias": [
+     "zirakpur",
+     "chandigarh",
+     "mohali"
+    ]
+   },
+   {
+    "RegionCode": "AHD",
+    "RegionName": "Ahmedabad",
+    "RegionSlug": "ahmedabad",
+    "Alias": [
+     "ahmedabad"
+    ]
+   },
+   {
+    "RegionCode": "PUNE",
+    "RegionName": "Pune",
+    "RegionSlug": "pune",
+    "Alias": [
+     "pune"
+    ]
+   },
+   {
+    "RegionCode": "CHEN",
+    "RegionName": "Chennai",
+    "RegionSlug": "chennai",
+    "Alias": [
+     "chennai",
+     "madras"
+    ]
+   },
+   {
+    "RegionCode": "KOLK",
+    "RegionName": "Kolkata",
+    "RegionSlug": "kolkata",
+    "Alias": [
+     "kolkata"
+    ]
+   },
+   {
+    "RegionCode": "KOCH",
+    "RegionName": "Kochi",
+    "RegionSlug": "kochi",
+    "Alias": [
+     "kochi",
+     "cochin"
+    ]
+   }
+  ],
+  "OtherCities": [
+   {
+    "RegionCode": "MYS",
+    "RegionName": "Mysuru (Mysore)",
+    "RegionSlug": "mysuru-mysore",
+    "Alias": [
+     "mysuru (mysore)"
+    ]
+   },
+   {
+    "RegionCode": "COIM",
+    "RegionName": "Coimbatore",
+    "RegionSlug": "coimbatore",
+    "Alias": [
+     "coimbatore"
+    ]
+   }
+  ]
+ }
+}

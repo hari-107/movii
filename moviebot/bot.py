@@ -6,6 +6,7 @@ import dataclasses
 import html
 import logging
 import math
+import os
 import re
 import secrets
 import sqlite3
@@ -46,7 +47,7 @@ from moviebot.models import (
 )
 from moviebot.poller import CycleSummary, Poller, WatchStatus, format_iso_date
 from moviebot.providers import build_providers
-from moviebot.providers.base import Provider, ProviderError
+from moviebot.providers.base import Provider, ProviderBlocked, ProviderError
 from moviebot.storage import Store
 
 log = logging.getLogger(__name__)
@@ -401,8 +402,15 @@ def alert_payload(text: str, url: str | None) -> tuple[str, InlineKeyboardMarkup
     return text, None
 
 
-def provider_down_text(display_name: str) -> str:
-    return f"{html.escape(display_name)} isn't responding right now, try again in a bit."
+def provider_down_text(display_name: str, exc: Exception | None = None) -> str:
+    name = html.escape(display_name)
+    if isinstance(exc, ProviderBlocked):
+        return (
+            f"{name} is blocking requests from the server this bot runs on (bot protection), "
+            "so I can't look that up right now. Try again later; if it keeps happening, "
+            "tell the bot's admin."
+        )
+    return f"{name} isn't responding right now, try again in a bit."
 
 
 def city_text(city: City) -> str:
@@ -987,7 +995,7 @@ async def cmd_city(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         cities = await provider.find_city(query)
     except ProviderError as exc:
         log.warning("find_city(%r) failed: %s", query, exc)
-        await msg.reply_text(provider_down_text(provider.display_name))
+        await msg.reply_text(provider_down_text(provider.display_name, exc))
         return
 
     if not cities:
@@ -1062,7 +1070,7 @@ async def cmd_watch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         movies = await provider.search_movies(query, city)
     except ProviderError as exc:
         log.warning("search_movies(%r, %s) failed: %s", query, city.code, exc)
-        await msg.reply_text(provider_down_text(provider.display_name))
+        await msg.reply_text(provider_down_text(provider.display_name, exc))
         return
 
     if not movies:
@@ -1242,7 +1250,7 @@ async def cmd_cinemas(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     except ProviderError as exc:
         log.warning("list_theatres(%s) failed: %s", city.code, exc)
-        await msg.reply_text(provider_down_text(provider.display_name))
+        await msg.reply_text(provider_down_text(provider.display_name, exc))
         return
     codes = {t.code for t in store.list_favourite_theatres(chat_id, provider.name, city.code)}
     for text in cinemas_messages(city, theatres, codes):
@@ -1268,7 +1276,7 @@ async def cmd_movies(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
     except ProviderError as exc:
         log.warning("list_movies(%s) failed: %s", city.code, exc)
-        await msg.reply_text(provider_down_text(provider.display_name))
+        await msg.reply_text(provider_down_text(provider.display_name, exc))
         return
     watched = {
         w.movie.id for w in store.list_watches(chat_id)
@@ -1308,7 +1316,7 @@ async def cmd_addtheatre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     except ProviderError as exc:
         log.warning("search_theatres(%r, %s) failed: %s", query, city.code, exc)
-        await msg.reply_text(provider_down_text(provider.display_name))
+        await msg.reply_text(provider_down_text(provider.display_name, exc))
         return
 
     if not theatres:
@@ -2259,11 +2267,19 @@ async def window_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
+def data_dir_for(db_path: str) -> str | None:
+    """The folder holding the database, where providers keep small caches. None for an
+    in-memory database."""
+    if not db_path or db_path == ":memory:" or db_path.startswith("file::memory:"):
+        return None
+    return os.path.dirname(os.path.abspath(os.path.expanduser(db_path)))
+
+
 async def post_init(application: Application) -> None:
     state: BotState = application.bot_data["state"]
     state.store = Store(state.config.db_path)
     reload_access(state)
-    state.providers = build_providers()
+    state.providers = build_providers(data_dir_for(state.config.db_path))
     bot = application.bot
 
     async def notify(chat_id: int, text: str, url: str | None) -> None:

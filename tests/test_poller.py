@@ -1639,3 +1639,25 @@ async def test_can_notify_exception_counts_as_blocked(env, caplog):
     assert store.watches[ok.id].notified_at is not None
     assert store.watches[broken.id].notified_at is None
     assert any(r.levelname == "WARNING" and "can_notify" in r.getMessage() for r in caplog.records)
+
+
+async def test_admin_alert_explains_bot_protection_block(env):
+    from moviebot.providers.base import ProviderBlocked
+
+    store, provider, rec, poller = env
+    store.add(1, MOVIE)
+    provider.fail = ProviderBlocked("showtimes: blocked by Cloudflare challenge (HTTP 403)")
+    for _ in range(3):
+        await poller.run_once()
+    [alert] = rec.admin
+    assert "bot protection" in alert and "home connection" in alert
+
+
+async def test_admin_alert_for_plain_errors_has_no_block_note(env):
+    store, provider, rec, poller = env
+    store.add(1, MOVIE)
+    provider.fail = ProviderError("showtimes: HTTP 500")
+    for _ in range(3):
+        await poller.run_once()
+    [alert] = rec.admin
+    assert "bot protection" not in alert
