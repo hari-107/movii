@@ -34,9 +34,10 @@ BookMyShow is the only provider for now; others (District, ...) plug in through
 - `/list`: your active watches
 - `/remove`: stop watching a movie
 - `/check`: check your watches right now
+- `/quiet`: quiet hours, e.g. `/quiet 22:00 08:00` or `/quiet off`
 - `/addtheatre <name>`: search for a theatre in your city and add it to your favourites
 - `/theatres`: your favourite theatres in your city, each with its rule, its per-movie
-  budgets and [₹ Price] [⏱ Timing] [✕ Remove] buttons
+  budgets and [₹ Price] [⏱ Timing] [🎬 Format] [✕ Remove] buttons
 - `/cinemas`: every theatre in your city (★ = favourite)
 - `/movies`: now showing and coming soon in your city (👁 = you're watching it)
 
@@ -62,16 +63,35 @@ Each favourite has its own rule, set from `/theatres` (or right after `/addtheat
   information counts as a match.
   - Each theatre has a **default** budget ("All my movies"), and any movie you watch in the
     city can have its **own budget** there, e.g. Miraj up to ₹200 for one movie and ₹100 for
-    everything else. Tap ₹ Price, then pick the movie; "Same as theatre default" drops its own
-    budget. After `/watch`, the "₹ Set budget for this movie" button does the same from the
-    movie's side. Removing a watch removes its budgets.
+    everything else.
+  - Once you have favourites, `/watch` asks what you'd pay for the movie you just picked and
+    applies that at all of them, so a movie whose bookings are already open can't alert before
+    you've said. The watch is armed either way: ignore the question and the next check just uses
+    each theatre's default. To change it afterwards, or to give one theatre a different budget,
+    tap ₹ Price in `/theatres` and pick the movie ("Same as theatre default" drops its own
+    budget), or use the "₹ Different budget per theatre" button under the `/watch` reply.
+    Removing a watch removes its budgets.
 - **Timing** (per theatre, for all movies): "when bookings open" (one alert, the default), or 15/30/45/60/90 min or 2 h
   before each show. With a per-show rule you get an alert for each show of the watched movie
   at that theatre once it is inside that window and still has tickets within your price.
   These theatres are re-checked every `WINDOW_CHECK_MINUTES`.
+- **Format** (per theatre, for all movies): any format (the default), or only IMAX, ATMOS,
+  4DX, LASER or GOLD. Pick several and a show in any of them counts. Matched as a
+  case-insensitive substring of the screen name BookMyShow reports, so ATMOS also covers
+  "LASER ATMOS" and "4K DOLBY ATMOS". A show it doesn't label counts as a match, for the same
+  reason a show with no price band does: a field the site stops sending must not silently
+  suppress every alert.
 
-Changing `/city` keeps the old city's favourites; each city has its own list. Formats
-(IMAX, 4DX, ...) aren't filtered.
+Changing `/city` keeps the old city's favourites; each city has its own list.
+
+## Quiet hours
+
+`/quiet` shows your window and offers presets; `/quiet 22:00 08:00` sets one (24-hour times,
+Indian time) and `/quiet off` clears it. Inside the window, alerts about bookings opening are
+held and sent by the next check after it ends, so a midnight opening reaches you in the
+morning. Two things are never held: per-show alerts ("45 min before each show"), because by
+morning the show has started, and `/check`, because you asked just now. A watch is never
+finished while it still owes a held alert.
 
 ## Admin
 

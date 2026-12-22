@@ -29,6 +29,7 @@ from telegram import (
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden
 from telegram.ext import (
+    AIORateLimiter,
     Application,
     ApplicationBuilder,
     ApplicationHandlerStop,
@@ -43,6 +44,7 @@ from telegram.ext import (
 from moviebot import access
 from moviebot.config import Config
 from moviebot.models import (
+    SCREEN_FORMATS,
     City, CityMovies, CommandOverride, FavouriteTheatre, Movie, Theatre, UserRecord, Watch,
 )
 from moviebot.poller import CycleSummary, Poller, WatchStatus, format_iso_date
@@ -74,7 +76,9 @@ CB_WATCH = "w"  # w:<token>:<index>
 CB_REMOVE = "rm"  # rm:<watch_id>
 CB_THEATRE = "t"  # t:<token>:<index>, add a favourite theatre
 CB_RULE = "r"  # r:<token>:<index>:<action>[:<movie>][:<choice>], a favourite's rule buttons
-CB_MOVIE_BUDGET = "mb"  # mb:<token>, "₹ Set budget for this movie" after a /watch pick
+CB_MOVIE_BUDGET = "mb"  # mb:<token>, "₹ Different budget per theatre" after a /watch pick
+CB_WATCH_PRICE = "wp"  # wp:<token>:<choice>, the budget asked right after a /watch pick
+CB_QUIET = "q"  # q:<index into QUIET_PRESETS>, a /quiet preset
 # Admin buttons (access.ADMIN_CALLBACK_PREFIXES; only the admin may press them)
 CB_USERS = "au"  # au:<token>:<index>:<a|b|r> allow/block/reset a user; au:<token>:<page>:p pages
 CB_COMMANDS = "ac"  # ac:<token>:<index>:<h|a|r> hide/admin-only/reset a command; ac:<token>:0:x all
@@ -90,10 +94,14 @@ RULE_SET_PRICE = "sp"  # + index into PRICE_CHOICES, the theatre default
 RULE_SET_TIMING = "sm"  # + index into TIMING_CHOICES
 RULE_MOVIE_MENU = "mm"  # + movie index
 RULE_SET_MOVIE_PRICE = "sv"  # + movie index + index into MOVIE_PRICE_CHOICES
+RULE_FORMAT_MENU = "f"
+RULE_SET_FORMAT = "sf"  # + index into FORMAT_CHOICES, toggles that format
 RULE_REMOVE = "x"
 RULE_BACK = "b"
-_RULE_SET_ACTIONS = (RULE_SET_PRICE, RULE_SET_TIMING)  # + choice
-_RULE_PLAIN_ACTIONS = (RULE_PRICE_MENU, RULE_DEFAULT_MENU, RULE_TIMING_MENU, RULE_REMOVE, RULE_BACK)
+_RULE_SET_ACTIONS = (RULE_SET_PRICE, RULE_SET_TIMING, RULE_SET_FORMAT)  # + choice
+_RULE_PLAIN_ACTIONS = (
+    RULE_PRICE_MENU, RULE_DEFAULT_MENU, RULE_TIMING_MENU, RULE_FORMAT_MENU, RULE_REMOVE, RULE_BACK,
+)
 MAX_BUDGET_LINES = 5  # per-movie budget lines under one theatre in /theatres
 
 # (button label, stored value). BookMyShow tags shows with ₹100-wide bands, so finer steps
@@ -114,9 +122,22 @@ PRICE_NOTE = (
     "BookMyShow only shows price ranges, so ₹200 means shows with tickets in the "
     "₹101–200 range or cheaper."
 )
+# The format menu: index 0 means "any format" (clears the filter), the rest toggle
+# models.SCREEN_FORMATS in order.
+FORMAT_ANY_CHOICE = 0
+FORMAT_CHOICES: tuple[str, ...] = ("Any format", *SCREEN_FORMATS)
+FORMAT_NOTE = (
+    "Matched against the screen name BookMyShow gives a show, so ATMOS also covers "
+    "\"LASER ATMOS\" and \"4K DOLBY ATMOS\". A show it doesn't label still alerts you, so a "
+    "missing label can't hide a booking from you."
+)
 
 PENDING_KEY = "pending"
 EXPIRED_TEXT = "That list expired, search again."
+WATCH_PRICE_EXPIRED_TEXT = (
+    "That question expired, but you're still watching the movie. Give it a budget any time "
+    "from /theatres."
+)
 THEATRES_EXPIRED_TEXT = "That list expired. Here is the current one."
 STALE_BUTTON_TEXT = "That button is out of date. Use the command again."
 NO_WATCHES_NOTE = "Use /watch to add movies; then you can give each its own budget here."
@@ -430,6 +451,91 @@ def price_text(price: int | None) -> str:
     return "any price" if price is None else f"up to ₹{price}"
 
 
+# --- quiet hours ------------------------------------------------------------------------------
+# Stored as (start, end) minutes from midnight in the provider's local time; see
+# poller.in_quiet_hours. start > end crosses midnight.
+
+QUIET_PRESETS: tuple[tuple[str, tuple[int, int] | None], ...] = (
+    ("Off", None),
+    ("10 PM – 8 AM", (22 * 60, 8 * 60)),
+    ("11 PM – 7 AM", (23 * 60, 7 * 60)),
+    ("Midnight – 6 AM", (0, 6 * 60)),
+)
+QUIET_USAGE_TEXT = (
+    "Use /quiet <i>from</i> <i>to</i>, e.g. /quiet 22:00 08:00, or /quiet off. "
+    "Times are 24-hour, in Indian time."
+)
+_QUIET_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):?([0-5]\d)$")
+
+
+def parse_quiet_time(text: str) -> int | None:
+    """'22:00', '2200' or '9:30' -> minutes from midnight; None if it isn't a time of day."""
+    m = _QUIET_TIME_RE.match(text.strip())
+    return int(m[1]) * 60 + int(m[2]) if m else None
+
+
+def parse_quiet_args(args: Sequence[str]) -> tuple[int, int] | None:
+    """['22:00', '08:00'] or ['22:00-08:00'] -> (1320, 480); None if it doesn't parse.
+
+    A start equal to the end is returned as given, so the store's own error explains it
+    rather than the generic usage text.
+    """
+    parts = [a for a in args if a.lower() != "to"]
+    if len(parts) == 1:
+        parts = [p for p in re.split(r"[-–—]", parts[0]) if p.strip()]
+    if len(parts) != 2:
+        return None
+    start, end = parse_quiet_time(parts[0]), parse_quiet_time(parts[1])
+    return None if start is None or end is None else (start, end)
+
+
+def quiet_time_label(minutes: int) -> str:
+    """960 -> '4:00 PM'."""
+    hour, minute = divmod(minutes, 60)
+    return f"{hour % 12 or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
+
+
+def quiet_window_label(window: tuple[int, int] | None) -> str:
+    if window is None:
+        return "off"
+    return f"{quiet_time_label(window[0])} to {quiet_time_label(window[1])}"
+
+
+def quiet_saved_text(window: tuple[int, int] | None) -> str:
+    if window is None:
+        return "Quiet hours are off. I'll message you as soon as bookings open, whatever the time."
+    return (
+        f"Quiet hours set: {quiet_window_label(window)} (Indian time). Alerts about bookings "
+        "opening wait until they end; show-time alerts still come through."
+    )
+
+
+def quiet_view(
+    window: tuple[int, int] | None, head: str = ""
+) -> tuple[str, InlineKeyboardMarkup]:
+    """The /quiet message: the window now, what it holds back, and the presets."""
+    now = "off" if window is None else f"{quiet_window_label(window)} (Indian time)"
+    lines = [
+        *_head(head),
+        "<b>Quiet hours</b>",
+        f"Now: {now}.",
+        "",
+        "Alerts about bookings opening are held until the window ends, so a midnight opening "
+        "reaches you in the morning instead. Per-show alerts (\"45 min before each show\") are "
+        "never held: by morning the show has started.",
+        "",
+        "Set your own with /quiet <i>from</i> <i>to</i>, e.g. /quiet 22:00 08:00.",
+    ]
+    buttons = [
+        InlineKeyboardButton(
+            ("✓ " if preset == window else "") + label,
+            callback_data=encode_callback(CB_QUIET, i),
+        )
+        for i, (label, preset) in enumerate(QUIET_PRESETS)
+    ]
+    return "\n".join(lines), InlineKeyboardMarkup([buttons[:2], buttons[2:]])
+
+
 def watch_confirmation(
     title: str, city: City, favourites: Sequence[FavouriteTheatre], movie_id: str | None = None
 ) -> str:
@@ -547,10 +653,11 @@ def theatres_list_text(
 
 
 def rule_buttons(token: str, index: int, prefix: str = "") -> list[InlineKeyboardButton]:
-    """[₹ Price] [⏱ Timing] [✕ Remove] for one favourite."""
+    """[₹ Price] [⏱ Timing] [🎬 Format] [✕ Remove] for one favourite."""
     return [
         InlineKeyboardButton(f"{prefix}₹ Price", callback_data=encode_rule(token, index, RULE_PRICE_MENU)),
         InlineKeyboardButton(f"{prefix}⏱ Timing", callback_data=encode_rule(token, index, RULE_TIMING_MENU)),
+        InlineKeyboardButton(f"{prefix}🎬 Format", callback_data=encode_rule(token, index, RULE_FORMAT_MENU)),
         InlineKeyboardButton(f"{prefix}✕ Remove", callback_data=encode_rule(token, index, RULE_REMOVE)),
     ]
 
@@ -562,10 +669,10 @@ def theatres_keyboard(token: str, count: int) -> InlineKeyboardMarkup:
 
 def _menu_keyboard(
     choices: Sequence[tuple[str, int | None]], ticked: int | None, data: Callable[[int], str],
-    rows: Sequence[int], back: InlineKeyboardButton,
+    rows: Sequence[int], back: InlineKeyboardButton | None = None,
 ) -> InlineKeyboardMarkup:
     """Choice buttons laid out `rows` per line (e.g. (1, 3, 3)), choice `ticked` marked ✓,
-    then the back button. `data(i)` is the callback data for choice i."""
+    then the back button when there is one. `data(i)` is the callback data for choice i."""
     buttons = [
         InlineKeyboardButton(("✓ " if i == ticked else "") + label, callback_data=data(i))
         for i, (label, _) in enumerate(choices)
@@ -575,7 +682,8 @@ def _menu_keyboard(
     for size in rows:
         keyboard.append(buttons[start : start + size])
         start += size
-    keyboard.append([back])
+    if back is not None:
+        keyboard.append([back])
     return InlineKeyboardMarkup(keyboard)
 
 
@@ -671,6 +779,37 @@ def movie_price_menu(
     return text, markup
 
 
+def _defaults_label(favourites: Sequence[FavouriteTheatre]) -> str:
+    """Label for the "keep the theatre default" choice. Names the price only when every
+    favourite agrees on one, since the choice covers them all."""
+    prices = {f.max_price for f in favourites}
+    if len(prices) == 1:
+        return f"Same as theatre default ({price_text(prices.pop())})"
+    return "Use each theatre's default"
+
+
+def watch_price_menu(
+    token: str, title: str, city: City, favourites: Sequence[FavouriteTheatre]
+) -> tuple[str, InlineKeyboardMarkup]:
+    """The budget question asked right after a /watch pick, before the first check.
+
+    One tap sets this movie's budget at every favourite theatre in the city; /theatres can
+    still give one theatre its own budget afterwards. `title` is plain text.
+    """
+    names = _join([_fav_name(f) for f in favourites])
+    text = (
+        f"What's your budget for <b>{html.escape(title)}</b>?\n"
+        f"It applies at {names} in {city_text(city)}. You can give one theatre a different "
+        "budget later in /theatres.\n\n"
+        f"<i>{html.escape(PRICE_NOTE)}</i>"
+    )
+    choices = ((_defaults_label(favourites), None), *MOVIE_PRICE_CHOICES[1:])
+    markup = _menu_keyboard(
+        choices, None, lambda i: encode_callback(CB_WATCH_PRICE, token, i), (1, 1, 3, 3)
+    )
+    return text, markup
+
+
 def theatre_picker(
     token: str, favourites: Sequence[FavouriteTheatre], movie: int, movie_id: str, title: str
 ) -> tuple[str, InlineKeyboardMarkup]:
@@ -687,6 +826,32 @@ def theatre_picker(
         for i, f in enumerate(favourites)
     ]
     return text, InlineKeyboardMarkup(keyboard)
+
+
+def format_menu(token: str, index: int, fav: FavouriteTheatre) -> tuple[str, InlineKeyboardMarkup]:
+    """Which screen formats to alert for at one theatre.
+
+    Unlike price and timing this is multi-select, so a tap toggles one format and redraws this
+    menu instead of going back to /theatres.
+    """
+    chosen = set(fav.formats)
+    text = (
+        f"{_menu_head(fav)}\n\nWhich screen formats at this theatre?\n"
+        "Tap to turn one on or off; <b>Any format</b> clears them all.\n\n"
+        f"<i>{html.escape(FORMAT_NOTE)}</i>"
+    )
+    buttons = [
+        InlineKeyboardButton(
+            ("✓ " if (label in chosen if i else not chosen) else "") + label,
+            callback_data=encode_rule(token, index, RULE_SET_FORMAT, i),
+        )
+        for i, label in enumerate(FORMAT_CHOICES)
+    ]
+    keyboard = [buttons[:1], buttons[1:4], buttons[4:]]
+    keyboard.append(
+        [InlineKeyboardButton("← Back", callback_data=encode_rule(token, index, RULE_BACK))]
+    )
+    return text, InlineKeyboardMarkup([row for row in keyboard if row])
 
 
 def timing_menu(token: str, index: int, fav: FavouriteTheatre) -> tuple[str, InlineKeyboardMarkup]:
@@ -779,12 +944,21 @@ def help_text(
         "(/cinemas lists them). If a movie opens elsewhere in the city first, you get one short "
         "heads-up, then the real alert when one of your theatres opens.",
         "In /theatres, each theatre can have:",
-        "• a <b>budget</b>: a default for all your movies there, and optionally one per movie "
-        "(₹ Price, then pick the movie, or ₹ Set budget after /watch). "
+        "• a <b>budget</b>: a default for all your movies there, and optionally one per movie. "
+        "/watch asks what you'd pay for the movie you just picked and applies it at all your "
+        "theatres; ₹ Price, then the movie, changes it or gives one theatre its own. "
         f"{html.escape(PRICE_NOTE)} Removing a watch removes its budgets.",
         "• a <b>timing</b>: alert once when bookings open, or for each show from 15 min to 2 h "
         "before it starts while tickets within your price are left. Per-show alerts keep coming "
         "until you /remove the watch.",
+        "• a <b>format</b>: only alert for IMAX, ATMOS, 4DX, LASER or GOLD screens there. "
+        "A show BookMyShow doesn't label still reaches you, so a missing label can't hide a "
+        "booking.",
+        "",
+        "<b>Quiet hours</b> (optional)",
+        "/quiet 22:00 08:00 holds alerts about bookings opening until the morning, so a "
+        "midnight opening doesn't wake you. Show-time alerts are never held, and /check always "
+        "answers right away.",
         "",
         "<b>Commands</b>",
         *(f"/{name} - {html.escape(desc)}" for name, desc in user_items),
@@ -1133,27 +1307,102 @@ async def on_watch_pick(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await query.edit_message_text(head)
 
     favourites = store.list_favourites(chat_id, entry["provider"], city.code)
+    if favourites:
+        # Ask the budget before the first check: a movie that is already open would otherwise
+        # alert at any price before the user ever got to say what they would pay. The watch is
+        # armed either way, so an unanswered question only means the main cycle checks it next.
+        token = put_pending(
+            context.chat_data, CB_WATCH_PRICE, [(movie.id, movie.title)],
+            provider=entry["provider"], city=city, watch_id=watch.id, movie=movie,
+        )
+        text, markup = watch_price_menu(token, movie.title, city, favourites)
+        await query.message.reply_text(text, reply_markup=markup)
+        return
+    await _watch_first_check(
+        context, query.message, entry["provider"], city, movie, watch.id, favourites
+    )
+
+
+async def _watch_first_check(
+    context: ContextTypes.DEFAULT_TYPE, message: Any, provider: str, city: City, movie: Movie,
+    watch_id: int, favourites: Sequence[FavouriteTheatre],
+) -> None:
+    """Check a freshly made watch and reply with what will trigger an alert.
+
+    Deferred until the budget question is answered when the user has favourite theatres, so the
+    check can never send an alert that ignores the budget they are about to set.
+    """
+    state = _state(context)
     status: WatchStatus | None = None
     if state.poller is not None:
         # Sends any alert that is already due through notify, so the poller won't repeat it.
-        statuses = await state.poller.check_now([watch.id])
+        statuses = await state.poller.check_now([watch_id])
         status = statuses[0] if statuses else None
     text = watch_follow_up(
-        status, movie.title, city, provider_display(state.providers, entry["provider"]), favourites,
-        movie.id,
+        status, movie.title, city, provider_display(state.providers, provider), favourites, movie.id
     )
-    if text:
-        markup = None
-        if favourites:
-            budget_token = put_pending(
-                context.chat_data, CB_MOVIE_BUDGET, [(movie.id, movie.title)],
-                provider=entry["provider"], city=city,
-            )
-            markup = InlineKeyboardMarkup([[InlineKeyboardButton(
-                "₹ Set budget for this movie",
-                callback_data=encode_callback(CB_MOVIE_BUDGET, budget_token),
-            )]])
-        await query.message.reply_text(text, reply_markup=markup)
+    if not text:
+        return
+    markup = None
+    if favourites:
+        budget_token = put_pending(
+            context.chat_data, CB_MOVIE_BUDGET, [(movie.id, movie.title)],
+            provider=provider, city=city,
+        )
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton(
+            "₹ Different budget per theatre",
+            callback_data=encode_callback(CB_MOVIE_BUDGET, budget_token),
+        )]])
+    await message.reply_text(text, reply_markup=markup)
+
+
+async def on_watch_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """A budget tap on the question asked right after a /watch pick: save it at every favourite
+    theatre in the city, then run the first check the pick deferred."""
+    query = update.callback_query
+    chat_id = update.effective_chat.id
+    await query.answer()
+    decoded = decode_callback(query.data)
+    parts = decoded[1] if decoded and decoded[0] == CB_WATCH_PRICE else []
+    entry = (
+        get_pending(context.chat_data, CB_WATCH_PRICE, parts[0])
+        if len(parts) == 2 and parts[1].isdigit()
+        else None
+    )
+    if entry is None or int(parts[1]) >= len(MOVIE_PRICE_CHOICES):
+        # The watch is already armed, so the only thing lost is the shortcut to its budget.
+        await _edit(query, WATCH_PRICE_EXPIRED_TEXT)
+        return
+    choice = int(parts[1])
+    store = _store(context)
+    provider: str = entry["provider"]
+    city: City = entry["city"]
+    movie: Movie = entry["movie"]
+    movie_id, title = movie.id, movie.title
+    drop_pending(context.chat_data, parts[0])
+
+    favourites = store.list_favourites(chat_id, provider, city.code)
+    name = f"<b>{html.escape(title)}</b>"
+    if not favourites:  # every favourite was removed while the question sat there
+        await _edit(query, f"You have no theatres in {city_text(city)} any more, so {name} will "
+                           "alert as soon as bookings open there.")
+    elif choice == MOVIE_DEFAULT_CHOICE:
+        for fav in favourites:
+            store.clear_movie_budget(chat_id, provider, city.code, fav.theatre.code, movie_id)
+        await _edit(query, f"{name}: using each theatre's own default budget.")
+    else:
+        value = MOVIE_PRICE_CHOICES[choice][1]
+        saved = [
+            f for f in favourites
+            if store.set_movie_budget(chat_id, provider, city.code, f.theatre.code, movie_id, value)
+        ]
+        where = _join([_fav_name(f) for f in saved]) or "your theatres"
+        await _edit(query, f"{name}: {price_text(value)} at {where}.")
+
+    await _watch_first_check(
+        context, query.message, provider, city, movie, entry["watch_id"],
+        store.list_favourites(chat_id, provider, city.code),
+    )
 
 
 async def cmd_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1443,6 +1692,7 @@ _CHOICE_COUNTS = {
     RULE_SET_PRICE: len(PRICE_CHOICES),
     RULE_SET_TIMING: len(TIMING_CHOICES),
     RULE_SET_MOVIE_PRICE: len(MOVIE_PRICE_CHOICES),
+    RULE_SET_FORMAT: len(FORMAT_CHOICES),
 }
 
 
@@ -1456,7 +1706,8 @@ def _pick_fits(pick: RulePick, entry: Mapping[str, Any]) -> bool:
 
 
 async def on_rule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """A tap on a favourite's ₹ Price / ⏱ Timing / ✕ Remove button, or on a menu choice."""
+    """A tap on a favourite's ₹ Price / ⏱ Timing / 🎬 Format / ✕ Remove button, or on a
+    menu choice."""
     query = update.callback_query
     chat_id = update.effective_chat.id
     await query.answer()
@@ -1504,6 +1755,25 @@ async def on_rule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _edit(query, *movie_price_menu(pick.token, pick.index, fav, pick.movie, movie_id, title))
     elif pick.action == RULE_TIMING_MENU:
         await _edit(query, *timing_menu(pick.token, pick.index, fav))
+    elif pick.action == RULE_FORMAT_MENU:
+        await _edit(query, *format_menu(pick.token, pick.index, fav))
+    elif pick.action == RULE_SET_FORMAT:
+        if pick.choice == FORMAT_ANY_CHOICE:
+            formats: tuple[str, ...] = ()
+        else:
+            # Symmetric difference toggles the tapped format, on or off.
+            chosen = set(fav.formats) ^ {SCREEN_FORMATS[pick.choice - 1]}
+            formats = tuple(f for f in SCREEN_FORMATS if f in chosen)
+        if not store.set_favourite_formats(chat_id, provider, city.code, code, formats):
+            await redraw(f"<b>{name}</b> is no longer one of your theatres.")
+            return
+        # Multi-select: stay in the menu, redrawn from the saved state, so several formats
+        # can be turned on without reopening it.
+        updated = _find_favourite(store.list_favourites(chat_id, provider, city.code), code)
+        if updated is None:
+            await redraw(f"<b>{name}</b> is no longer one of your theatres.")
+            return
+        await _edit(query, *format_menu(pick.token, pick.index, updated))
     elif pick.action == RULE_BACK:
         drop_pending(context.chat_data, pick.token)
         await _edit(query, *_theatres_view(context, chat_id, provider, city))
@@ -1538,7 +1808,7 @@ async def on_rule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def on_movie_budget(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """"₹ Set budget for this movie" under a /watch reply: pick one of your theatres, then
+    """"₹ Different budget per theatre" under a /watch reply: pick one of your theatres, then
     that movie's price menu there. Replies with a new message so the confirmation stays."""
     query = update.callback_query
     chat_id = update.effective_chat.id
@@ -1570,6 +1840,53 @@ async def on_movie_budget(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     token = _put_rule_pending(context, favourites, provider, city, movies)
     text, markup = theatre_picker(token, favourites, 0, movie_id, title)
     await query.message.reply_text(text, reply_markup=markup)
+
+
+async def cmd_quiet(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/quiet: show the window, or set it from "/quiet 22:00 08:00" / "/quiet off"."""
+    store = _store(context)
+    chat_id = update.effective_chat.id
+    msg = update.effective_message
+    args = [a.strip() for a in (context.args or []) if a.strip()]
+    if not args:
+        text, markup = quiet_view(store.get_quiet_hours(chat_id))
+        await msg.reply_text(text, reply_markup=markup)
+        return
+    if len(args) == 1 and args[0].lower() in ("off", "none", "0"):
+        store.set_quiet_hours(chat_id, None)
+        await msg.reply_text(quiet_saved_text(None))
+        return
+    window = parse_quiet_args(args)
+    if window is None:
+        await msg.reply_text(QUIET_USAGE_TEXT)
+        return
+    try:
+        store.set_quiet_hours(chat_id, window)
+    except ValueError as exc:
+        await msg.reply_text(html.escape(str(exc), quote=False))
+        return
+    await msg.reply_text(quiet_saved_text(window))
+
+
+async def on_quiet_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """A preset tap in /quiet: q:<index into QUIET_PRESETS>."""
+    query = update.callback_query
+    chat_id = update.effective_chat.id
+    await query.answer()
+    decoded = decode_callback(query.data)
+    parts = decoded[1] if decoded and decoded[0] == CB_QUIET else []
+    if len(parts) != 1 or not parts[0].isdigit() or int(parts[0]) >= len(QUIET_PRESETS):
+        await _edit(query, STALE_BUTTON_TEXT)
+        return
+    window = QUIET_PRESETS[int(parts[0])][1]
+    store = _store(context)
+    try:
+        store.set_quiet_hours(chat_id, window)
+    except ValueError as exc:  # presets are valid, so this means the row was rejected
+        log.warning("Could not save quiet hours %s for chat %s: %s", window, chat_id, exc)
+        await _edit(query, *quiet_view(store.get_quiet_hours(chat_id), "That didn't save, sorry."))
+        return
+    await _edit(query, *quiet_view(window, quiet_saved_text(window)))
 
 
 async def on_stale_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2209,6 +2526,7 @@ COMMAND_HANDLERS: dict[str, Callable[[Update, ContextTypes.DEFAULT_TYPE], Awaita
     "cinemas": cmd_cinemas,
     "movies": cmd_movies,
     "check": cmd_check,
+    "quiet": cmd_quiet,
     "admin": cmd_admin,
     "users": cmd_users,
     "allow": cmd_allow,
@@ -2346,6 +2664,9 @@ def build_app(config: Config) -> Application:
         .defaults(
             Defaults(parse_mode=ParseMode.HTML, link_preview_options=LinkPreviewOptions(is_disabled=True))
         )
+        # One popular movie opening sends every watcher a message back to back; without this
+        # the burst runs into Telegram's flood limits and alerts come back as errors.
+        .rate_limiter(AIORateLimiter())
         .post_init(post_init)
         .post_shutdown(post_shutdown)
         .build()
@@ -2363,6 +2684,8 @@ def build_app(config: Config) -> Application:
     application.add_handler(CallbackQueryHandler(on_theatre_pick, pattern=f"^{CB_THEATRE}:"))
     application.add_handler(CallbackQueryHandler(on_rule, pattern=f"^{CB_RULE}:"))
     application.add_handler(CallbackQueryHandler(on_movie_budget, pattern=f"^{CB_MOVIE_BUDGET}:"))
+    application.add_handler(CallbackQueryHandler(on_watch_price, pattern=f"^{CB_WATCH_PRICE}:"))
+    application.add_handler(CallbackQueryHandler(on_quiet_button, pattern=f"^{CB_QUIET}:"))
     application.add_handler(CallbackQueryHandler(on_users_button, pattern=f"^{CB_USERS}:"))
     application.add_handler(CallbackQueryHandler(on_commands_button, pattern=f"^{CB_COMMANDS}:"))
     application.add_handler(CallbackQueryHandler(on_settings_button, pattern=f"^{CB_SETTINGS}:"))

@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from moviebot.models import (
+    AVAILABILITY_ALMOST_FULL,
+    AVAILABILITY_FILLING_FAST,
     BookingStatus,
     City,
     FavouriteTheatre,
@@ -17,6 +19,7 @@ from moviebot.models import (
     Theatre,
     VenueShows,
     Watch,
+    format_ok,
 )
 from moviebot.poller import (
     CITY_ALERT,
@@ -31,6 +34,8 @@ from moviebot.poller import (
     format_open_alert,
     format_show_time,
     format_theatres_open_alert,
+    format_times,
+    in_quiet_hours,
 )
 from moviebot.providers.base import Provider, ProviderError
 
@@ -56,17 +61,19 @@ def at(hh: int, mm: int, ss: int = 0, day: int = 16) -> datetime:
 
 
 def show(start: str, *, available: bool = True, bands: tuple[tuple[int, int], ...] = (),
-         closes: str | None = None, url: str | None = None) -> Show:
+         closes: str | None = None, url: str | None = None, screen: str | None = None,
+         availability: str | None = None) -> Show:
     return Show(start=start, available=available,
                 price_bands=tuple(PriceBand(lo, hi) for lo, hi in bands),
-                booking_closes=closes, url=url)
+                booking_closes=closes, url=url, screen=screen, availability=availability)
 
 
 def fav(theatre: Theatre, max_price: int | None = None, before: int | None = None,
-        prices: dict[str, int | None] | None = None) -> FavouriteTheatre:
+        prices: dict[str, int | None] | None = None,
+        formats: tuple[str, ...] = ()) -> FavouriteTheatre:
     """`prices`: per-movie budgets at this theatre (movie id -> price, None = any price)."""
     return FavouriteTheatre(theatre, max_price=max_price, before_show_minutes=before,
-                            movie_prices=tuple((prices or {}).items()))
+                            movie_prices=tuple((prices or {}).items()), formats=formats)
 
 
 class Clock:
@@ -87,7 +94,11 @@ class FakeStore:
         self.city_marks: list[list[int]] = []
         self.sent: dict[int, set[tuple[str, str]]] = {}
         self.records: list[tuple[int, tuple[tuple[str, str], ...]]] = []
+        self.quiet: dict[int, tuple[int, int]] = {}  # chat id -> quiet hours
         self._next = 1
+
+    def get_quiet_hours(self, chat_id: int) -> tuple[int, int] | None:
+        return self.quiet.get(chat_id)
 
     def set_favourites(self, chat_id: int, *theatres: Theatre | FavouriteTheatre,
                        provider: str = "fake", city: City = CITY) -> None:
@@ -468,7 +479,10 @@ async def test_mixed_users_on_one_target(env):
     assert set(sent) == {1, 2, 3}
     assert "in Bengaluru on FakeShow" in sent[1][0] and "your theatres" not in sent[1][0]
     assert "at your theatres in Bengaluru on FakeShow:" in sent[2][0]
-    assert "• PVR: Orion Mall, Dr Rajkumar Road: Thu 17 Dec, Fri 18 Dec" in sent[2][0]
+    assert (
+        "• PVR: Orion Mall, Dr Rajkumar Road\n   Thu 17 Dec: 6:50 PM\n   Fri 18 Dec: 6:50 PM"
+        in sent[2][0]
+    )
     assert "INOX" not in sent[2][0]
     assert "but not yet at your theatres" in sent[3][0] and "Not yet at: INOX: Forum Mall" in sent[3][0]
     assert all(url == "https://example.test/book/ET001" for _, url in sent.values())
@@ -486,7 +500,7 @@ async def test_mixed_users_on_one_target(env):
     provider.open_at(FORUM, "2026-12-20")
     await poller.run_once()
     sent = {chat: text for chat, text, _ in rec.sent}
-    assert "INOX: Forum Mall: Sun 20 Dec" in sent[2] and "PVR" not in sent[2]
+    assert "• INOX: Forum Mall\n   Sun 20 Dec: 6:50 PM" in sent[2] and "PVR" not in sent[2]
     assert store.watches[lucky.id].notified_at and store.watches[waiting.id].notified_at
 
 
@@ -517,7 +531,8 @@ async def test_city_alert_then_final_later(env):
 
     assert len(rec.sent) == 2
     assert "not yet at your theatres" in rec.sent[0][1]
-    assert "at your theatres in Bengaluru" in rec.sent[1][1] and "• INOX: Forum Mall: Sun 20 Dec" in rec.sent[1][1]
+    assert "at your theatres in Bengaluru" in rec.sent[1][1]
+    assert "• INOX: Forum Mall\n   Sun 20 Dec: 6:50 PM" in rec.sent[1][1]
     assert store.watches[w.id].notified_at
 
     rec.sent.clear()
@@ -675,9 +690,12 @@ def test_evaluate_open_rule_one_message_with_dates_and_limit():
     plan = ev(st, [fav(BROADWAY, 200), fav(ORION)])
     assert kinds(plan) == [THEATRES_ALERT]
     msg = plan.messages[0]
-    assert "• Broadway Cinemas: Coimbatore: Thu 17 Dec, Fri 18 Dec · tickets up to ₹200" in msg.text
-    assert "• PVR: Orion Mall, Dr Rajkumar Road: Thu 17 Dec\n" not in msg.text  # no limit suffix...
-    assert msg.text.endswith("• PVR: Orion Mall, Dr Rajkumar Road: Thu 17 Dec")
+    assert (
+        "• Broadway Cinemas: Coimbatore · tickets up to ₹200\n"
+        "   Thu 17 Dec: 6:50 PM\n   Fri 18 Dec: 10:00 AM"
+    ) in msg.text
+    # the favourite with no price limit gets no "tickets up to" suffix
+    assert msg.text.endswith("• PVR: Orion Mall, Dr Rajkumar Road\n   Thu 17 Dec: 6:50 PM")
     assert set(msg.record) == {("BWCB", "open"), ("PVOO", "open")}
     assert msg.mark_notified  # every open-rule favourite announced, no per-show ones
     assert plan.state == "open_theatres"
@@ -689,7 +707,9 @@ def test_evaluate_open_rule_only_matching_dates_listed():
         show("2026-12-18T10:00:00+05:30", bands=((101, 200),)),
     )),)
     msg = ev(st, [fav(BROADWAY, 200)]).messages[0]
-    assert "Broadway Cinemas: Coimbatore: Fri 18 Dec · tickets up to ₹200" in msg.text
+    assert (
+        "• Broadway Cinemas: Coimbatore · tickets up to ₹200\n   Fri 18 Dec: 10:00 AM" in msg.text
+    )
 
 
 def test_evaluate_open_rule_partial_keeps_watch_and_skips_city_alert():
@@ -882,7 +902,10 @@ def test_evaluate_coimbatore_example():
     favs = [fav(MIRAJ, 200, 45), fav(BROADWAY, 200)]
     plan = ev(st, favs)
     assert kinds(plan) == [THEATRES_ALERT, SHOW_ALERT]
-    assert "Broadway Cinemas: Coimbatore: Thu 17 Dec · tickets up to ₹200" in plan.messages[0].text
+    assert (
+        "• Broadway Cinemas: Coimbatore · tickets up to ₹200\n   Thu 17 Dec: 6:50 PM"
+        in plan.messages[0].text
+    )
     assert "Miraj" not in plan.messages[0].text
     assert "Miraj Cinemas: SRK Mall: today 6:50 PM" in plan.messages[1].text
     assert not any(m.mark_notified for m in plan.messages) and not plan.mark_notified
@@ -1334,7 +1357,7 @@ async def test_per_movie_budget_same_theatre_two_movies(env):
     assert summary.theatre_alerts == 1 and summary.city_alerts == 1
     dune, tom = sent_to(rec, 1)
     assert "<b>Dune: Part Three</b> at your theatres" in dune
-    assert "• Miraj Cinemas: SRK Mall: Thu 17 Dec · tickets up to ₹200" in dune
+    assert "• Miraj Cinemas: SRK Mall · tickets up to ₹200\n   Thu 17 Dec: 6:50 PM" in dune
     assert "Tom &amp; Jerry &lt;3</b> in Bengaluru, but not yet at your theatres" in tom
 
 
@@ -1349,7 +1372,8 @@ async def test_per_movie_any_price_overrides_default(env):
     assert provider.kwargs[-1]["all_dates"] is False  # "any price": first date is enough
     assert summary.theatre_alerts == 1
     [text] = sent_to(rec, 1)
-    assert text.endswith("• Miraj Cinemas: SRK Mall: Thu 17 Dec")  # no price suffix
+    # no price suffix on the theatre line; the times follow underneath
+    assert text.endswith("• Miraj Cinemas: SRK Mall\n   Thu 17 Dec: 6:50 PM")
     assert store.watches[w.id].notified_at
 
 
@@ -1372,7 +1396,10 @@ async def test_per_movie_budget_at_theatre_without_default(env):
     provider.set_shows(MIRAJ, show(TOMORROW_1850, bands=((101, 200),)), movie=MOVIE)
     summary = await poller.run_once()
     assert summary.theatre_alerts == 1
-    assert "• Miraj Cinemas: SRK Mall: Thu 17 Dec · tickets up to ₹150" in rec.sent[-1][1]
+    assert (
+        "• Miraj Cinemas: SRK Mall · tickets up to ₹150\n   Thu 17 Dec: 6:50 PM"
+        in rec.sent[-1][1]
+    )
 
 
 async def test_per_movie_lower_budget_than_default(env):
@@ -1661,3 +1688,215 @@ async def test_admin_alert_for_plain_errors_has_no_block_note(env):
         await poller.run_once()
     [alert] = rec.admin
     assert "bot protection" not in alert
+
+
+# --- showtimes in alerts, urgency, format filter and quiet hours ------------------------------
+
+
+def test_format_times_lists_bookable_times_only():
+    shows = (
+        show(TODAY_1910),
+        show(TODAY_1850),
+        show("2026-12-16T22:30:00+05:30", available=False),  # sold out: not offered
+        show(TOMORROW_1850),  # another date
+    )
+    assert format_times(shows, "2026-12-16") == "6:50 PM, 7:10 PM"
+    assert format_times(shows, "2026-12-17") == "6:50 PM"
+    assert format_times(shows, "2026-12-25") == ""
+    # a date whose only show is sold out reads as no times, not as a blank line
+    assert format_times((show(TODAY_1850, available=False),), "2026-12-16") == ""
+
+
+def test_format_times_caps_and_dedupes():
+    many = tuple(show(f"2026-12-16T{h:02d}:00:00+05:30") for h in range(9, 23))
+    text = format_times(many, "2026-12-16")
+    assert text.startswith("9:00 AM, 10:00 AM") and text.endswith("+9 more")
+    assert text.count(",") == 4  # MAX_TIMES_LISTED of them
+    # two screens at the same minute are one time to the user
+    twice = (show(TODAY_1850, screen="GOLD"), show(TODAY_1850, screen="IMAX"))
+    assert format_times(twice, "2026-12-16") == "6:50 PM"
+
+
+def test_open_alert_lists_the_first_date_times_and_price():
+    st = replace(
+        status_with((ORION, (show(TODAY_1850, bands=((301, 400),)), show(TODAY_1910)))),
+        show_dates=("2026-12-16", "2026-12-17"),
+    )
+    text = format_open_alert(MOVIE, CITY, "FakeShow", st)
+    assert "Wed 16 Dec: 6:50 PM, 7:10 PM · from ₹301" in text
+    assert "Also showing: Thu 17 Dec" in text
+    assert "Shows on:" not in text  # the detailed line replaces the date summary
+
+
+def test_open_alert_falls_back_to_dates_without_shows():
+    """A provider that reports dates but no parsed shows still gets a usable alert."""
+    text = format_open_alert(MOVIE, CITY, "FakeShow", BookingStatus(open=True, show_dates=("2026-12-16",)))
+    assert "Shows on: Wed 16 Dec" in text and ":" in text
+    # and one with no dates at all says nothing more than the headline
+    bare = format_open_alert(MOVIE, CITY, "FakeShow", BookingStatus(open=True))
+    assert bare.endswith("on FakeShow") and "\n" not in bare
+
+
+def test_urgency_hint_in_alerts():
+    filling = show(TODAY_1850, availability=AVAILABILITY_FILLING_FAST)
+    almost = show(TODAY_1910, availability=AVAILABILITY_ALMOST_FULL)
+    st = status_with((ORION, (filling,)))
+    assert "⚡ filling fast" in format_open_alert(MOVIE, CITY, "FakeShow", st)
+    # the worst state across the date wins
+    both = status_with((ORION, (filling, almost)))
+    text = format_open_alert(MOVIE, CITY, "FakeShow", both)
+    assert "⚡ almost full" in text and "filling fast" not in text
+    # a provider that says nothing gets no hint
+    assert "⚡" not in format_open_alert(MOVIE, CITY, "FakeShow", status_with((ORION, (show(TODAY_1850),))))
+
+
+def test_theatre_alert_shows_times_and_the_rule():
+    st = status_with((ORION, (show(TODAY_1850, bands=((101, 200),), screen="IMAX"),)))
+    plan = ev(st, [fav(ORION, 200, formats=("IMAX",))])
+    assert kinds(plan) == [THEATRES_ALERT]
+    assert (
+        "• PVR: Orion Mall, Dr Rajkumar Road · IMAX · tickets up to ₹200\n   Wed 16 Dec: 6:50 PM"
+        in plan.messages[0].text
+    )
+
+
+# --- screen-format filter ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("screen", "formats", "expected"), [
+    ("IMAX", ("IMAX",), True),
+    ("GOLD", ("IMAX",), False),
+    ("LASER ATMOS", ("ATMOS",), True),       # substring, any spelling
+    ("4K DOLBY  ATMOS", ("ATMOS",), True),
+    ("imax laser", ("IMAX",), True),         # case-insensitive
+    ("GOLD", ("IMAX", "GOLD"), True),        # any of several
+    (None, ("IMAX",), True),                 # unlabelled: never hide a booking
+    ("", ("IMAX",), True),
+    ("GOLD", (), True),                      # no filter
+])
+def test_format_ok(screen, formats, expected):
+    assert format_ok(show(TODAY_1850, screen=screen), formats) is expected
+
+
+def test_format_filter_decides_the_alert():
+    gold_only = status_with((ORION, (show(TODAY_1850, screen="GOLD"),)))
+    imax = fav(ORION, formats=("IMAX",))
+    # IMAX wanted, only GOLD showing: open in the city, not at your theatres
+    plan = ev(gold_only, [imax])
+    assert kinds(plan) == [CITY_ALERT] and not plan.mark_notified
+    # the same theatre with an IMAX show does alert
+    with_imax = status_with((ORION, (show(TODAY_1850, screen="GOLD"), show(TODAY_1910, screen="IMAX"),)))
+    plan = ev(with_imax, [imax])
+    assert kinds(plan) == [THEATRES_ALERT]
+    assert "7:10 PM" in plan.messages[0].text and "6:50 PM" not in plan.messages[0].text
+
+
+def test_format_filter_applies_to_per_show_alerts():
+    st = status_with((ORION, (show(TODAY_1850, screen="GOLD"),)))
+    plan = ev(st, [fav(ORION, before=45, formats=("IMAX",))])
+    # No show-time alert for a GOLD show when IMAX was asked for; the user still hears that
+    # it opened in the city, which is the normal "not at your theatres" path.
+    assert kinds(plan) == [CITY_ALERT]
+    ok = status_with((ORION, (show(TODAY_1850, screen="IMAX LASER"),)))
+    assert kinds(ev(ok, [fav(ORION, before=45, formats=("IMAX",))])) == [SHOW_ALERT]
+
+
+def test_describe_includes_formats():
+    assert fav(ORION, 200, formats=("IMAX",)).describe() == "IMAX · up to ₹200 · when bookings open"
+    assert fav(ORION, before=45, formats=("IMAX", "ATMOS")).describe() == (
+        "IMAX / ATMOS · any price · 45 min before each show")
+    assert fav(ORION).describe() == "any price · when bookings open"
+
+
+# --- quiet hours --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("window", "hh", "mm", "expected"), [
+    ((1320, 480), 23, 0, True),    # 22:00-08:00 crosses midnight
+    ((1320, 480), 2, 0, True),
+    ((1320, 480), 9, 0, False),
+    ((1320, 480), 22, 0, True),    # inclusive at the start
+    ((1320, 480), 8, 0, False),    # exclusive at the end: alerts resume on the minute
+    ((540, 1020), 12, 0, True),    # 09:00-17:00, a same-day window
+    ((540, 1020), 8, 59, False),
+    (None, 3, 0, False),           # no window set
+])
+def test_in_quiet_hours(window, hh, mm, expected):
+    assert in_quiet_hours(window, at(hh, mm)) is expected
+
+
+def test_in_quiet_hours_converts_to_local_time():
+    """The poller's clock is UTC; the window is Indian local time."""
+    utc_2330 = datetime(2026, 12, 16, 23, 30, tzinfo=UTC)  # 05:00 IST the next morning
+    assert in_quiet_hours((1320, 480), utc_2330) is True   # inside 22:00-08:00 IST
+    assert in_quiet_hours((0, 60), utc_2330) is False      # not inside 00:00-01:00 IST
+
+
+async def test_quiet_hours_hold_the_alert_and_keep_the_watch(env):
+    """A held alert must not end the watch: the next cycle after the window sends it."""
+    store, provider, rec, poller = env
+    w = store.add(1, MOVIE)
+    store.quiet[1] = (17 * 60, 20 * 60)  # covers NOW (18:08 IST)
+    provider.open.add(MOVIE.id)
+
+    summary = await poller.run_once()
+    assert rec.sent == [] and summary.held == 1 and summary.notified == 0
+    assert store.watches[w.id].notified_at is None  # still owed an alert
+
+    # Outside the window the same watch is alerted and finished.
+    poller.clock = Clock(at(21, 0))
+    summary = await poller.run_once()
+    assert summary.held == 0 and len(rec.sent) == 1
+    assert "Bookings are open" in rec.sent[0][1]
+    assert store.watches[w.id].notified_at
+
+
+async def test_quiet_hours_do_not_hold_show_alerts(env):
+    """A per-show alert held until morning would arrive after the show; send it anyway."""
+    store, provider, rec, poller = env
+    store.add(1, MOVIE)
+    store.set_favourites(1, fav(ORION, before=45))
+    store.quiet[1] = (17 * 60, 20 * 60)  # covers NOW
+    provider.open.add(MOVIE.id)
+    provider.set_shows(ORION, show(TODAY_1850))
+
+    summary = await poller.run_once()
+    assert summary.held == 0 and len(rec.sent) == 1
+    assert "Tickets" in rec.sent[0][1] and "6:50 PM" in rec.sent[0][1]
+
+
+async def test_quiet_hours_are_per_chat(env):
+    store, provider, rec, poller = env
+    store.add(1, MOVIE)
+    store.add(2, MOVIE)
+    store.quiet[1] = (17 * 60, 20 * 60)  # chat 1 only
+    provider.open.add(MOVIE.id)
+
+    summary = await poller.run_once()
+    assert [chat for chat, _, _ in rec.sent] == [2]
+    assert summary.held == 1 and summary.notified == 1
+
+
+async def test_check_now_ignores_quiet_hours(env):
+    """/check and the /watch pick are the user asking right now."""
+    store, provider, rec, poller = env
+    w = store.add(1, MOVIE)
+    store.quiet[1] = (17 * 60, 20 * 60)  # covers NOW
+    provider.open.add(MOVIE.id)
+
+    [status] = await poller.check_now([w.id])
+    assert status.alerts_sent == 1 and len(rec.sent) == 1
+
+
+async def test_unreadable_quiet_hours_do_not_hold_the_alert(env):
+    """A database hiccup must not silently withhold alerts."""
+    store, provider, rec, poller = env
+    store.add(1, MOVIE)
+    provider.open.add(MOVIE.id)
+
+    def boom(chat_id):
+        raise RuntimeError("database is locked")
+
+    store.get_quiet_hours = boom
+    summary = await poller.run_once()
+    assert len(rec.sent) == 1 and summary.held == 0

@@ -81,6 +81,7 @@ USER_COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("cinemas", "All theatres in your city"),
     CommandSpec("movies", "Movies showing and coming soon in your city"),
     CommandSpec("check", "Check your movies right now"),
+    CommandSpec("quiet", "Quiet hours: /quiet 22:00 08:00"),
     CommandSpec("help", "How this bot works", restrictable=False),
 )
 
@@ -109,6 +110,8 @@ CALLBACK_OWNERS: Mapping[str, str] = {
     "t": "addtheatre",
     "r": "theatres",
     "mb": "theatres",
+    "wp": "watch",
+    "q": "quiet",
 }
 # Prefixes reserved for admin buttons: au users, ac commands, as settings, ar access requests.
 ADMIN_CALLBACK_PREFIXES = frozenset({"au", "ac", "as", "ar"})

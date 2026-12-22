@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 
 
@@ -27,6 +28,28 @@ class Theatre:
     name: str  # display name, e.g. "PVR: Orion Mall, Dr Rajkumar Road"
 
 
+# Show.availability values, from the provider's own showtimes legend. Only the two "hurry"
+# ones are acted on (an urgency hint in alerts); anything else reads as no hint.
+AVAILABILITY_SOLD_OUT = "sold_out"
+AVAILABILITY_ALMOST_FULL = "almost_full"
+AVAILABILITY_FILLING_FAST = "filling_fast"
+AVAILABILITY_AVAILABLE = "available"
+
+# Screen-format filters offered per favourite theatre. The value is matched against
+# Show.screen case-insensitively as a substring, because providers spell formats freely
+# ("LASER ATMOS", "4K DOLBY  ATMOS", "DOLBY 7.1").
+FORMAT_IMAX = "IMAX"
+FORMAT_ATMOS = "ATMOS"
+FORMAT_4DX = "4DX"
+FORMAT_LASER = "LASER"
+FORMAT_GOLD = "GOLD"
+# Offered in the UI and accepted from the database, in menu order. Anything outside this is
+# ignored when read back, so a token dropped in a later version can't break an old row.
+SCREEN_FORMATS: tuple[str, ...] = (
+    FORMAT_IMAX, FORMAT_ATMOS, FORMAT_4DX, FORMAT_LASER, FORMAT_GOLD,
+)
+
+
 @dataclass(frozen=True)
 class PriceBand:
     """A ticket price range the provider tags a show with, in rupees, e.g. 101-200."""
@@ -46,6 +69,9 @@ class Show:
     screen: str | None = None  # e.g. "GOLD", "DOLBY ATMOS"
     booking_closes: str | None = None  # ISO-8601 with offset; when online booking stops
     url: str | None = None  # booking page for this show's date at the provider
+    # How full the show is, one of AVAILABILITY_* below; None = the provider didn't say.
+    # `available` stays the only thing alerts are gated on; this is for the urgency hint.
+    availability: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +97,9 @@ class FavouriteTheatre:
     # Per-movie budgets at this theatre, overriding max_price for that movie:
     # (movie_id, price) pairs. price None = any price for that movie, even if max_price is set.
     movie_prices: tuple[tuple[str, int | None], ...] = ()
+    # Screen formats to alert for, e.g. ("IMAX",). Empty = any format. New fields go after
+    # movie_prices: callers construct this positionally.
+    formats: tuple[str, ...] = ()
 
     def price_for(self, movie_id: str) -> int | None:
         """The price limit that applies to one movie here: its own budget, else max_price."""
@@ -89,7 +118,7 @@ class FavouriteTheatre:
         return replace(self, max_price=self.price_for(movie_id), movie_prices=())
 
     def describe(self) -> str:
-        """Plain text (caller escapes), e.g. "up to ₹200 · 45 min before each show"."""
+        """Plain text (caller escapes), e.g. "IMAX · up to ₹200 · 45 min before each show"."""
         price = f"up to ₹{self.max_price}" if self.max_price is not None else "any price"
         if self.before_show_minutes is not None:
             m = self.before_show_minutes
@@ -98,11 +127,17 @@ class FavouriteTheatre:
             timing = f"{amount} before each show"
         else:
             timing = "when bookings open"
-        return f"{price} · {timing}"
+        parts = [" / ".join(self.formats)] if self.formats else []
+        return " · ".join([*parts, price, timing])
 
     def show_matches(self, show: Show) -> bool:
-        """Show is not sold out and may have tickets within this favourite's price limit."""
-        return show.available and price_ok(show, self.max_price)
+        """Show is not sold out and may have tickets within this favourite's price limit,
+        in one of its screen formats."""
+        return (
+            show.available
+            and price_ok(show, self.max_price)
+            and format_ok(show, self.formats)
+        )
 
 
 def price_ok(show: Show, max_price: int | None) -> bool:
@@ -115,6 +150,23 @@ def price_ok(show: Show, max_price: int | None) -> bool:
     if max_price is None or not show.price_bands:
         return True
     return any(band.low <= max_price for band in show.price_bands)
+
+
+def format_ok(show: Show, formats: Collection[str]) -> bool:
+    """True if the show is in one of `formats` (empty = any format).
+
+    Matched case-insensitively as a substring, because providers spell formats freely:
+    "LASER ATMOS" and "4K DOLBY  ATMOS" both count as ATMOS. A show whose screen the
+    provider didn't report counts as a match, for the same reason price_ok is generous
+    about a missing price band: a field the site stops sending must not silently
+    suppress every alert a user asked for.
+    """
+    if not formats:
+        return True
+    screen = (show.screen or "").upper()
+    if not screen:
+        return True
+    return any(f.upper() in screen for f in formats)
 
 
 @dataclass(frozen=True)

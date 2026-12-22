@@ -19,10 +19,12 @@ import logging
 import random
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import TYPE_CHECKING, Literal
 
 from moviebot.models import (
+    AVAILABILITY_ALMOST_FULL,
+    AVAILABILITY_FILLING_FAST,
     BookingStatus,
     City,
     FavouriteTheatre,
@@ -65,6 +67,17 @@ MessageKind = Literal["final", "city", "theatres", "show"]
 WatchState = Literal["not_open", "open_city", "open_theatres", "waiting_show", "error", "gone"]
 
 OPEN_KEY = "open"  # show_key of the one-off "bookings open at this theatre" alert
+
+# Quiet hours are read in the provider's local time. BookMyShow is India-only and IST has
+# been a fixed +05:30 since 1945 (no DST), so a fixed offset avoids depending on the system
+# tz database, as moviebot.providers.bookmyshow does for the same reason.
+LOCAL_TZ = timezone(timedelta(hours=5, minutes=30), "IST")
+# Alert kinds quiet hours can hold. A per-show alert is never held: it is tied to one
+# showtime, so holding it until morning would deliver it after the show has started, and the
+# user opted into show-time alerts for that theatre explicitly.
+QUIET_KINDS = frozenset({FINAL, CITY_ALERT, THEATRES_ALERT})
+MAX_TIMES_LISTED = 5  # clock times printed on one theatre's line in an "open" alert
+MAX_DATES_DETAILED = 2  # dates that get their clock times spelled out under a theatre
 
 
 def _utc_now() -> datetime:
@@ -111,6 +124,22 @@ def _is_due(show: Show, minutes: int, now: datetime) -> bool:
     if start is None:
         return False
     return start - timedelta(minutes=minutes) <= now < _show_end(show, start)
+
+
+def in_quiet_hours(window: tuple[int, int] | None, now: datetime, tz: tzinfo = LOCAL_TZ) -> bool:
+    """Whether `now` is inside a (start, end) quiet window, both minutes from midnight in `tz`.
+
+    The window is half-open [start, end), so an alert fires the minute it ends. start > end
+    crosses midnight: 22:00-08:00 is (1320, 480) and covers 23:00 and 02:00 but not 09:00.
+    """
+    if window is None:
+        return False
+    start, end = window
+    local = now.astimezone(tz)
+    minute = local.hour * 60 + local.minute
+    if start <= end:
+        return start <= minute < end
+    return minute >= start or minute < end
 
 
 def _show_dates(shows: Iterable[Show]) -> list[str]:
@@ -227,7 +256,7 @@ def evaluate(
     any_match = False
     has_per_show = False
     all_open_done = True
-    new_open: list[tuple[FavouriteTheatre, list[str]]] = []
+    new_open: list[tuple[FavouriteTheatre, list[Show]]] = []
     open_at: list[FavouriteTheatre] = []
     waiting: list[FavouriteTheatre] = []
     show_messages: list[PlannedMessage] = []
@@ -242,7 +271,7 @@ def evaluate(
             if future or already:
                 open_at.append(fav)
             if future and not already:
-                new_open.append((fav, _show_dates(future)))
+                new_open.append((fav, future))
             elif not already:
                 all_open_done = False
             continue
@@ -367,6 +396,55 @@ def format_iso_date(value: str, with_weekday: bool = True, with_year: bool = Fal
     return text
 
 
+def _urgency(shows: Iterable[Show]) -> str:
+    """"almost full" / "filling fast" for a group of shows, worst first; "" when neither
+    applies or the provider didn't say."""
+    states = {s.availability for s in shows}
+    if AVAILABILITY_ALMOST_FULL in states:
+        return "almost full"
+    if AVAILABILITY_FILLING_FAST in states:
+        return "filling fast"
+    return ""
+
+
+def _cheapest(shows: Iterable[Show]) -> int | None:
+    """The lowest price band low end across these shows, or None if none is tagged."""
+    lows = [band.low for show in shows for band in show.price_bands]
+    return min(lows) if lows else None
+
+
+def format_times(shows: Iterable[Show], day: str, limit: int = MAX_TIMES_LISTED) -> str:
+    """Distinct clock times of the shows on ISO date `day`, earliest first, capped.
+
+    Sold-out shows are left out: the point is what the user can still book.
+    """
+    starts = sorted({s.start for s in shows if s.start[:10] == day and s.available})
+    labels: list[str] = []
+    for start in starts:
+        parsed = _parse_time(start)
+        if parsed is None:
+            continue
+        label = _clock_time(parsed)
+        if label not in labels:
+            labels.append(label)
+    shown = ", ".join(labels[:limit])
+    if len(labels) > limit:
+        shown += f" +{len(labels) - limit} more"
+    return shown
+
+
+def _showtimes_line(shows: Sequence[Show], day: str, indent: str = "") -> str | None:
+    """"Wed 30 Dec: 10:15 AM, 6:50 PM · ⚡ filling fast" for one date, or None if no times."""
+    times = format_times(shows, day)
+    if not times:
+        return None
+    line = f"{indent}{html.escape(format_iso_date(day))}: {times}"
+    urgency = _urgency([s for s in shows if s.start[:10] == day and s.available])
+    if urgency:
+        line += f" · ⚡ {urgency}"
+    return line
+
+
 def format_show_dates(dates: Iterable[str], limit: int = MAX_DATES_SHOWN) -> str:
     dates = list(dates)
     shown = ", ".join(html.escape(format_iso_date(d)) for d in dates[:limit])
@@ -432,13 +510,29 @@ def format_show_alert(
 
 
 def format_open_alert(movie: Movie, city: City, provider_display: str, status: BookingStatus) -> str:
-    """HTML alert text for an open booking. Titles and names are escaped here."""
+    """HTML alert text for an open booking. Titles and names are escaped here.
+
+    Lists the first date's clock times when they are known, since that is the date the
+    booking button opens; the remaining dates follow as "Also showing".
+    """
     text = (
         f"🎟 Bookings are open for <b>{html.escape(movie.title)}</b> "
         f"in {html.escape(city.name)} on {html.escape(provider_display)}"
     )
-    if status.show_dates:
+    if not status.show_dates:
+        return text
+    shows = [s for venue in status.venues for s in venue.shows]
+    first = status.show_dates[0]
+    line = _showtimes_line(shows, first) if shows else None
+    if line is None:
         text += f"\nShows on: {format_show_dates(status.show_dates)}"
+        return text
+    low = _cheapest(s for s in shows if s.start[:10] == first and s.available)
+    if low is not None:
+        line += f" · from ₹{low}"
+    text += f"\n{line}"
+    if len(status.show_dates) > 1:
+        text += f"\nAlso showing: {format_show_dates(status.show_dates[1:])}"
     return text
 
 
@@ -467,26 +561,41 @@ def format_theatres_open_alert(
     """Final alert for a user with favourites: one line per favourite that is open."""
     lines = [_theatres_header(movie, city, provider_display)]
     for venue in venues:
+        detail = [
+            line for day in list(venue.dates)[:MAX_DATES_DETAILED]
+            if (line := _showtimes_line(venue.shows, day, indent="   ")) is not None
+        ]
         line = f"• {html.escape(venue.theatre.name or venue.theatre.code)}"
-        if venue.dates:
+        if venue.dates and len(detail) != len(venue.dates):
             line += f": {format_show_dates(venue.dates)}"
         lines.append(line)
+        lines.extend(detail)
     return "\n".join(lines)
 
 
 def format_theatre_rules_alert(
     movie: Movie, city: City, provider_display: str,
-    items: Sequence[tuple[FavouriteTheatre, Sequence[str]]],
+    items: Sequence[tuple[FavouriteTheatre, Sequence[Show]]],
 ) -> str:
-    """"Open at your theatres": each newly matching favourite, its matching dates and limit."""
+    """"Open at your theatres": each newly matching favourite, with the clock times of the
+    shows that matched its rule, and the rule itself."""
     lines = [_theatres_header(movie, city, provider_display)]
-    for fav, dates in items:
+    for fav, shows in items:
+        dates = _show_dates(shows)
+        detail = [
+            line for day in dates[:MAX_DATES_DETAILED]
+            if (line := _showtimes_line(shows, day, indent="   ")) is not None
+        ]
         line = f"• {html.escape(fav.theatre.name or fav.theatre.code)}"
-        if dates:
+        # The detail lines name their own dates, so only summarise when they don't cover them all.
+        if dates and len(detail) != len(dates):
             line += f": {format_show_dates(dates)}"
+        if fav.formats:
+            line += f" · {html.escape(' / '.join(fav.formats))}"
         if fav.max_price is not None:
             line += f" · tickets up to ₹{fav.max_price}"
         lines.append(line)
+        lines.extend(detail)
     return "\n".join(lines)
 
 
@@ -564,6 +673,7 @@ class CycleSummary:
     overlapped: bool = False  # True if this call did nothing because a cycle was running
     theatre_alerts: int = 0  # "open at your theatres" messages sent
     show_alerts: int = 0  # per-show "N min before" messages sent
+    held: int = 0  # messages withheld by a chat's quiet hours, to be sent after they end
 
 
 @dataclass(frozen=True)
@@ -915,6 +1025,7 @@ class Poller:
         self, target: Target, status: BookingStatus, checked: Collection[str],
         watch_ids: Iterable[int], *, shows_only: bool, summary: CycleSummary,
         provider_display: str, allowed: Callable[[int], bool] | None = None,
+        respect_quiet: bool = True,
     ) -> dict[int, tuple[Plan, int, bool] | None]:
         """Evaluate and send for these watches under the target's lock.
 
@@ -950,14 +1061,41 @@ class Poller:
                     continue
                 sent = 0
                 if watch.notified_at is None:  # else: ended since the targets were loaded
-                    sent = await self._execute(watch, plan, summary)
+                    sent = await self._execute(watch, plan, summary, respect_quiet)
                 out[wid] = (plan, sent, bool(favourites))
         return out
 
-    async def _execute(self, watch: Watch, plan: Plan, summary: CycleSummary) -> int:
-        """Send the plan's messages; record each one's keys and marks only after it was sent."""
+    def _quiet_window(self, chat_id: int) -> tuple[int, int] | None:
+        """This chat's quiet hours, or None. Never raises: a database hiccup must not hold an
+        alert back, so an unreadable setting counts as "no quiet hours"."""
+        try:
+            return self.store.get_quiet_hours(chat_id)
+        except Exception:
+            log.warning("Could not read quiet hours for chat %s", chat_id, exc_info=True)
+            return None
+
+    async def _execute(
+        self, watch: Watch, plan: Plan, summary: CycleSummary, respect_quiet: bool = True
+    ) -> int:
+        """Send the plan's messages; record each one's keys and marks only after it was sent.
+
+        Inside the chat's quiet hours, the alerts in QUIET_KINDS are skipped and nothing is
+        recorded for them, so the next cycle after the window ends plans and sends them again.
+        `respect_quiet=False` for /check and /watch: the user asked just now.
+        """
+        quiet = self._quiet_window(watch.chat_id) if respect_quiet else None
+        now = self.clock()
         sent = 0
+        held = False
         for msg in plan.messages:
+            if msg.kind in QUIET_KINDS and in_quiet_hours(quiet, now):
+                held = True
+                summary.held += 1
+                log.info(
+                    "Holding the %s alert for watch %s until chat %s's quiet hours end",
+                    msg.kind, watch.id, watch.chat_id,
+                )
+                continue
             try:
                 await self.notify(watch.chat_id, msg.text, msg.url)
             except Exception:
@@ -980,7 +1118,10 @@ class Poller:
                     summary.notified += 1
             except Exception:
                 log.exception("Sent an alert for watch %s but could not record it", watch.id)
-        if plan.mark_notified:
+        # Never end a watch that still owes a held alert: marking it notified would drop the
+        # alert for good. evaluate() doesn't currently plan both at once, but the cost of being
+        # wrong here is a silently lost alert, so don't rely on that.
+        if plan.mark_notified and not held:
             try:
                 self.store.mark_notified([watch.id])
                 summary.notified += 1
@@ -1162,6 +1303,9 @@ class Poller:
         outcome = await self._apply(
             target, status, codes, ids,
             shows_only=False, summary=CycleSummary(), provider_display=provider.display_name,
+            # /check and the /watch pick: the user is asking right now, so quiet hours, which
+            # exist to stop the bot waking them unprompted, don't apply.
+            respect_quiet=False,
         )
         results: dict[int, WatchStatus] = {}
         for wid in ids:

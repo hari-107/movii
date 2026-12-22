@@ -886,8 +886,8 @@ def test_migrates_v2_db_in_place(tmp_path):
         assert after["watches"] == before["watches"]
         # Old favourite columns unchanged, new rule columns NULL.
         assert after["favourites_cols"] == before["favourites_cols"] + [
-            "max_price", "before_show_minutes"]
-        assert after["favourites"] == [row + (None, None) for row in before["favourites"]]
+            "max_price", "before_show_minutes", "formats"]
+        assert after["favourites"] == [row + (None, None, None) for row in before["favourites"]]
 
         assert s.get_user_city(1, BMS) == BLR
         w7 = s.get_watch(7)
@@ -952,8 +952,9 @@ def test_fresh_and_v2_migrated_schemas_identical(tmp_path):
         ("watch_id", 1, 1), ("theatre_code", 1, 2), ("show_key", 1, 3), ("sent_at", 1, 0)]
     [fk] = fks["theatre_alerts"]
     assert (fk[2], fk[3], fk[4], fk[6]) == ("watches", "watch_id", "id", "CASCADE")
-    assert [(c[1], c[2], c[3]) for c in info["favourite_theatres"]][-2:] == [
-        ("max_price", "INTEGER", 0), ("before_show_minutes", "INTEGER", 0)]
+    assert [(c[1], c[2], c[3]) for c in info["favourite_theatres"]][-3:] == [
+        ("max_price", "INTEGER", 0), ("before_show_minutes", "INTEGER", 0),
+        ("formats", "TEXT", 0)]
 
 
 def test_v2_reopen_after_migration_is_idempotent(tmp_path):
@@ -1295,11 +1296,14 @@ def test_migrates_v3_db_in_place(tmp_path):
     try:
         assert s._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         after = _dump_v3(path)
-        for k in ("user_cities", "watches", "favourites", "theatre_alerts",
-                  "watches_cols", "favourites_cols"):
+        for k in ("user_cities", "watches", "theatre_alerts", "watches_cols"):
             assert after[k] == before[k], k
+        # v6 appended `formats`: existing rows gain a NULL for it, everything else is untouched.
+        assert after["favourites_cols"] == before["favourites_cols"] + ["formats"]
+        assert after["favourites"] == [row + (None,) for row in before["favourites"]]
         assert after["tables"] == sorted(
-            before["tables"] + ["movie_budgets", "users", "settings", "command_overrides"])
+            before["tables"]
+            + ["movie_budgets", "users", "settings", "command_overrides", "user_prefs"])
         assert s._conn.execute("SELECT COUNT(*) FROM movie_budgets").fetchone()[0] == 0
 
         # Rules survive and movie_prices is empty everywhere.
@@ -1680,12 +1684,14 @@ def test_migrates_v4_db_in_place(tmp_path):
 
     s = Store(str(path))
     try:
-        assert s._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 5
+        assert s._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 6
         after = _dump_v4(path)
-        for k in ("user_cities", "watches", "favourites", "theatre_alerts", "movie_budgets",
-                  "watches_cols", "favourites_cols"):
+        for k in ("user_cities", "watches", "theatre_alerts", "movie_budgets", "watches_cols"):
             assert after[k] == before[k], k
-        assert after["tables"] == sorted(before["tables"] + _V5_TABLES)
+        # v6 appended `formats`: existing rows gain a NULL for it.
+        assert after["favourites_cols"] == before["favourites_cols"] + ["formats"]
+        assert after["favourites"] == [row + (None,) for row in before["favourites"]]
+        assert after["tables"] == sorted(before["tables"] + _V5_TABLES + ["user_prefs"])
 
         assert s.list_users() == [
             UserRecord(3, None, None, "unknown", "2026-03-01T00:00:00+00:00",
@@ -1722,10 +1728,12 @@ def test_migrates_v3_db_to_v5(tmp_path):
     try:
         assert s._conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         after = _dump_v3(path)
-        for k in ("user_cities", "watches", "favourites", "theatre_alerts",
-                  "watches_cols", "favourites_cols"):
+        for k in ("user_cities", "watches", "theatre_alerts", "watches_cols"):
             assert after[k] == before[k], k
-        assert after["tables"] == sorted(before["tables"] + ["movie_budgets"] + _V5_TABLES)
+        assert after["favourites_cols"] == before["favourites_cols"] + ["formats"]
+        assert after["favourites"] == [row + (None,) for row in before["favourites"]]
+        assert after["tables"] == sorted(
+            before["tables"] + ["movie_budgets", "user_prefs"] + _V5_TABLES)
         # _V3_ROWS: chat 1 ranges 01-01..01-05 with watches 7 and 8 active; chat 2 ranges
         # 01-01..01-02 and its only watch (9) was notified.
         assert s.list_users() == [
@@ -1805,3 +1813,112 @@ def test_failed_v5_migration_rolls_back_to_v4(tmp_path, monkeypatch):
     assert after == before
     assert after["version"] == 4
     assert not set(_V5_TABLES) & set(after["tables"])
+
+
+# --- screen-format filter (schema v6) ---------------------------------------------------------
+
+
+def test_favourite_formats_round_trip(store):
+    store.add_favourite_theatre(1, BMS, BLR, PVR)
+    assert store.list_favourites(1, BMS, BLR.code)[0].formats == ()  # default: any format
+
+    assert store.set_favourite_formats(1, BMS, BLR.code, PVR.code, ("IMAX",)) is True
+    [fav] = store.list_favourites(1, BMS, BLR.code)
+    assert fav.formats == ("IMAX",)
+    assert fav.describe() == "IMAX · any price · when bookings open"
+
+    assert store.set_favourite_formats(1, BMS, BLR.code, PVR.code, ("IMAX", "ATMOS")) is True
+    assert store.list_favourites(1, BMS, BLR.code)[0].formats == ("IMAX", "ATMOS")
+
+    # empty clears the filter
+    assert store.set_favourite_formats(1, BMS, BLR.code, PVR.code, ()) is True
+    assert store.list_favourites(1, BMS, BLR.code)[0].formats == ()
+
+
+def test_favourite_formats_normalised(store):
+    store.add_favourite_theatre(1, BMS, BLR, PVR)
+    # lower case in, menu order out, whatever order they arrive in
+    store.set_favourite_formats(1, BMS, BLR.code, PVR.code, ("gold", "imax"))
+    assert store.list_favourites(1, BMS, BLR.code)[0].formats == ("IMAX", "GOLD")
+    # a format this version doesn't offer is dropped rather than stored
+    store.set_favourite_formats(1, BMS, BLR.code, PVR.code, ("IMAX", "BOGUS"))
+    assert store.list_favourites(1, BMS, BLR.code)[0].formats == ("IMAX",)
+    # and one that is only unknown values means no filter at all
+    store.set_favourite_formats(1, BMS, BLR.code, PVR.code, ("NOPE",))
+    assert store.list_favourites(1, BMS, BLR.code)[0].formats == ()
+
+
+def test_favourite_formats_unknown_stored_value_ignored(store):
+    """A row written by a later version must not break this one."""
+    store.add_favourite_theatre(1, BMS, BLR, PVR)
+    store._conn.execute("UPDATE favourite_theatres SET formats = ?", ("IMAX,SCREENX,,gold",))
+    assert store.list_favourites(1, BMS, BLR.code)[0].formats == ("IMAX", "GOLD")
+
+
+def test_favourite_formats_unknown_theatre(store):
+    assert store.set_favourite_formats(1, BMS, BLR.code, "NOPE", ("IMAX",)) is False
+
+
+def test_favourite_formats_are_per_theatre_and_city(store):
+    store.add_favourite_theatre(1, BMS, BLR, PVR)
+    store.add_favourite_theatre(1, BMS, BLR, INOX)
+    store.add_favourite_theatre(1, BMS, MUM, PVR)  # same code, another city
+    store.set_favourite_formats(1, BMS, BLR.code, PVR.code, ("IMAX",))
+    assert [f.formats for f in store.list_favourites(1, BMS, BLR.code)] == [("IMAX",), ()]
+    assert [f.formats for f in store.list_favourites(1, BMS, MUM.code)] == [()]
+
+
+def test_favourite_formats_survive_a_price_change(store):
+    """The rule columns are independent."""
+    store.add_favourite_theatre(1, BMS, BLR, PVR)
+    store.set_favourite_formats(1, BMS, BLR.code, PVR.code, ("ATMOS",))
+    store.set_favourite_max_price(1, BMS, BLR.code, PVR.code, 300)
+    store.set_favourite_before_show(1, BMS, BLR.code, PVR.code, 45)
+    [fav] = store.list_favourites(1, BMS, BLR.code)
+    assert (fav.formats, fav.max_price, fav.before_show_minutes) == (("ATMOS",), 300, 45)
+
+
+# --- quiet hours (schema v6) --------------------------------------------------------------------
+
+
+def test_quiet_hours_round_trip(store):
+    assert store.get_quiet_hours(1) is None  # nothing set, no row
+
+    store.set_quiet_hours(1, (22 * 60, 8 * 60))
+    assert store.get_quiet_hours(1) == (1320, 480)
+
+    store.set_quiet_hours(1, (0, 6 * 60))  # upsert, not a second row
+    assert store.get_quiet_hours(1) == (0, 360)
+    assert store._conn.execute("SELECT COUNT(*) FROM user_prefs").fetchone()[0] == 1
+
+    store.set_quiet_hours(1, None)  # cleared
+    assert store.get_quiet_hours(1) is None
+
+
+def test_quiet_hours_are_per_chat(store):
+    store.set_quiet_hours(1, (1320, 480))
+    assert store.get_quiet_hours(2) is None
+    store.set_quiet_hours(2, (0, 300))
+    assert store.get_quiet_hours(1) == (1320, 480) and store.get_quiet_hours(2) == (0, 300)
+
+
+@pytest.mark.parametrize("window", [(-1, 480), (1440, 480), (0, 1440), (0, -5)])
+def test_quiet_hours_reject_out_of_range(store, window):
+    with pytest.raises(ValueError, match="minutes from midnight"):
+        store.set_quiet_hours(1, window)
+    assert store.get_quiet_hours(1) is None
+
+
+def test_quiet_hours_reject_an_empty_window(store):
+    """start == end is either no window or all day; both would be a trap."""
+    with pytest.raises(ValueError, match="same minute"):
+        store.set_quiet_hours(1, (480, 480))
+    assert store.get_quiet_hours(1) is None
+
+
+def test_quiet_hours_clear_keeps_the_row_readable(store):
+    store.set_quiet_hours(1, (1320, 480))
+    store.set_quiet_hours(1, None)
+    row = store._conn.execute("SELECT quiet_start, quiet_end FROM user_prefs WHERE chat_id = 1").fetchone()
+    assert (row["quiet_start"], row["quiet_end"]) == (None, None)
+    assert store.get_quiet_hours(1) is None

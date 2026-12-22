@@ -17,11 +17,14 @@ from moviebot.bot import (
     CB_MOVIE_BUDGET,
     CB_REMOVE,
     CB_RULE,
+    CB_QUIET,
     CB_THEATRE,
     CB_WATCH,
+    CB_WATCH_PRICE,
     DENIED_TEXT,
     MAX_BUDGET_LINES,
     MAX_CHOICES,
+    FORMAT_CHOICES,
     MAX_PENDING_PER_CHAT,
     MOVIE_PRICE_CHOICES,
     PENDING_TTL_SECONDS,
@@ -29,9 +32,11 @@ from moviebot.bot import (
     PRICE_NOTE,
     RULE_BACK,
     RULE_DEFAULT_MENU,
+    RULE_FORMAT_MENU,
     RULE_MOVIE_MENU,
     RULE_PRICE_MENU,
     RULE_REMOVE,
+    RULE_SET_FORMAT,
     RULE_SET_MOVIE_PRICE,
     RULE_SET_PRICE,
     RULE_SET_TIMING,
@@ -50,6 +55,7 @@ from moviebot.bot import (
     encode_callback,
     encode_rule,
     favourites_summary,
+    format_menu,
     get_pending,
     help_text,
     movie_label,
@@ -57,8 +63,12 @@ from moviebot.bot import (
     movie_price_menu,
     movies_messages,
     new_token,
+    parse_quiet_args,
     price_menu,
     put_pending,
+    quiet_time_label,
+    quiet_view,
+    quiet_window_label,
     split_messages,
     theatre_added_text,
     theatre_cap_text,
@@ -73,6 +83,7 @@ from moviebot.bot import (
 )
 from moviebot.config import Config
 from moviebot.models import (
+    SCREEN_FORMATS,
     City, CityMovies, CommandOverride, FavouriteTheatre, Movie, Theatre, UserRecord, Watch,
 )
 from moviebot.poller import CycleSummary, Poller, WatchStatus
@@ -114,9 +125,13 @@ def test_decode_pick_malformed():
 def test_rule_callbacks_fit_at_favourite_cap_with_every_choice():
     token = new_token()
     last = Store.MAX_FAVOURITE_THEATRES - 1
-    datas = [encode_rule(token, last, a) for a in (RULE_PRICE_MENU, RULE_TIMING_MENU, RULE_REMOVE, RULE_BACK)]
+    datas = [
+        encode_rule(token, last, a)
+        for a in (RULE_PRICE_MENU, RULE_TIMING_MENU, RULE_FORMAT_MENU, RULE_REMOVE, RULE_BACK)
+    ]
     datas += [encode_rule(token, last, RULE_SET_PRICE, i) for i in range(len(PRICE_CHOICES))]
     datas += [encode_rule(token, last, RULE_SET_TIMING, i) for i in range(len(TIMING_CHOICES))]
+    datas += [encode_rule(token, last, RULE_SET_FORMAT, i) for i in range(len(FORMAT_CHOICES))]
     for data in datas:
         assert len(data.encode()) <= CALLBACK_DATA_LIMIT
         assert data.startswith(f"{CB_RULE}:{token}:{last}:")
@@ -127,6 +142,8 @@ def test_rule_callbacks_fit_at_favourite_cap_with_every_choice():
     fav = FavouriteTheatre(ORION)
     price_menu(token, last, fav)
     timing_menu(token, last, fav)
+    format_menu(token, last, fav)
+    format_menu(token, last, dataclasses.replace(fav, formats=SCREEN_FORMATS))
 
 
 def test_rule_round_trip():
@@ -148,7 +165,7 @@ def test_decode_rule_malformed():
 
 
 def test_callback_kinds_are_distinct():
-    kinds = [CB_CITY, CB_WATCH, CB_REMOVE, CB_THEATRE, CB_RULE]
+    kinds = [CB_CITY, CB_WATCH, CB_REMOVE, CB_THEATRE, CB_RULE, CB_MOVIE_BUDGET, CB_WATCH_PRICE]
     assert len(set(kinds)) == len(kinds)
     token = new_token()
     assert decode_pick(encode_rule(token, 0, RULE_REMOVE), CB_THEATRE) is None
@@ -264,8 +281,10 @@ def test_theatres_list_text_shows_rules():
 def test_theatres_keyboard_has_a_row_per_favourite():
     markup = theatres_keyboard("tok", 2)
     assert len(markup.inline_keyboard) == 2
-    assert [b.text for b in markup.inline_keyboard[1]] == ["2. ₹ Price", "2. ⏱ Timing", "2. ✕ Remove"]
-    assert [b.callback_data for b in markup.inline_keyboard[1]] == ["r:tok:1:p", "r:tok:1:m", "r:tok:1:x"]
+    assert [b.text for b in markup.inline_keyboard[1]] == [
+        "2. ₹ Price", "2. ⏱ Timing", "2. 🎬 Format", "2. ✕ Remove"]
+    assert [b.callback_data for b in markup.inline_keyboard[1]] == [
+        "r:tok:1:p", "r:tok:1:m", "r:tok:1:f", "r:tok:1:x"]
 
 
 def test_price_menu():
@@ -484,6 +503,7 @@ class FakeStore:
         self.favourites = list(favourites or [])
         self.watches: list[Watch] = []
         self.budget_result: bool | None = None  # force set_movie_budget's return value
+        self.quiet: dict[int, tuple[int, int]] = {}  # chat id -> quiet hours
         self.users: dict[int, UserRecord] = {}
         self.settings: dict[str, str] = {}
         self.overrides: dict[str, CommandOverride] = {}
@@ -572,6 +592,23 @@ class FakeStore:
 
     def set_favourite_before_show(self, chat_id, provider, city_code, theatre_code, minutes):
         return self._set(theatre_code, before_show_minutes=minutes)
+
+    def set_favourite_formats(self, chat_id, provider, city_code, theatre_code, formats):
+        return self._set(theatre_code, formats=tuple(formats))
+
+    def get_quiet_hours(self, chat_id):
+        return self.quiet.get(chat_id)
+
+    def set_quiet_hours(self, chat_id, window):
+        if window is None:
+            self.quiet.pop(chat_id, None)
+        else:
+            start, end = window
+            if not (0 <= start <= 1439 and 0 <= end <= 1439):
+                raise ValueError("quiet hours must be minutes from midnight (0-1439)")
+            if start == end:
+                raise ValueError("quiet hours must not start and end at the same minute")
+            self.quiet[chat_id] = window
 
     def set_movie_budget(self, chat_id, provider, city_code, theatre_code, movie_id, max_price):
         if self.budget_result is not None:
@@ -840,7 +877,7 @@ async def test_addtheatre_pick_shows_rule_buttons():
     edit = bot.last("edit_message_text")
     assert "Added <b>Miraj Cinemas: SRK Mall</b>" in edit["text"]
     [row] = edit["reply_markup"].inline_keyboard
-    assert [b.text for b in row] == ["₹ Price", "⏱ Timing", "✕ Remove"]
+    assert [b.text for b in row] == ["₹ Price", "⏱ Timing", "🎬 Format", "✕ Remove"]
     await botmod.on_rule(callback_update(bot, row[0].callback_data), context)
     assert "Maximum ticket price" in bot.last("edit_message_text")["text"]
 
@@ -884,15 +921,60 @@ async def test_check_uses_check_now_lines():
     assert bot.texts()[-1] == "🎟 <b>Other</b>: open at Miraj\n⏳ watch 1: not open yet"
 
 
-async def test_watch_pick_confirms_from_favourite_rules():
+async def test_watch_pick_asks_the_budget_before_the_first_check():
+    """With favourites, the pick arms the watch and asks the budget; the check waits for it, so
+    a movie that is already open cannot alert at any price first."""
     store = FakeStore(favourites=[FavouriteTheatre(BROADWAY), FavouriteTheatre(MIRAJ, 200, 45)])
     poller = FakePoller()
     _, context, bot = make_env(store=store, poller=poller)
     token = put_pending(context.chat_data, CB_WATCH, [MOVIE], provider="bookmyshow", city=CITY)
     await botmod.on_watch_pick(callback_update(bot, encode_callback(CB_WATCH, token, 0)), context)
-    assert poller.checked == [[1]]
+    assert poller.checked == []  # nothing checked until the budget is answered
+    assert store.watches[0].movie == MOVIE  # but the watch is already armed
     assert bot.texts("edit_message_text")[-1] == "Watching <b>Dune &amp; &lt;Co&gt;</b> in Bengaluru."
-    assert bot.texts("send_message")[-1] == watch_confirmation(MOVIE.title, CITY, store.favourites)
+    asked = bot.last("send_message")
+    assert "What's your budget for <b>Dune &amp; &lt;Co&gt;</b>?" in asked["text"]
+    assert "Broadway Cinemas and Miraj Cinemas: SRK Mall in Bengaluru" in asked["text"]
+    assert _button_texts(asked["reply_markup"]) == [
+        "Use each theatre's default", "Any price",
+        "₹100", "₹200", "₹300", "₹400", "₹500", "₹600",
+    ]
+
+    # the tap saves the budget at every favourite, then runs the check the pick deferred
+    await botmod.on_watch_price(callback_update(bot, _data_for(asked["reply_markup"], "₹300")), context)
+    assert poller.checked == [[1]]
+    assert [f.price_for(MOVIE.id) for f in store.favourites] == [300, 300]
+    assert bot.texts("edit_message_text")[-1] == (
+        "<b>Dune &amp; &lt;Co&gt;</b>: up to ₹300 at Broadway Cinemas and Miraj Cinemas: SRK Mall."
+    )
+    assert bot.texts("send_message")[-1] == watch_confirmation(
+        MOVIE.title, CITY, store.favourites, MOVIE.id
+    )
+
+
+async def test_watch_price_default_choice_and_expiry():
+    store = FakeStore(favourites=[FavouriteTheatre(MIRAJ, max_price=100)])
+    poller = FakePoller()
+    _, context, bot = make_env(store=store, poller=poller)
+    token = put_pending(context.chat_data, CB_WATCH, [MOVIE], provider="bookmyshow", city=CITY)
+    await botmod.on_watch_pick(callback_update(bot, encode_callback(CB_WATCH, token, 0)), context)
+    asked = bot.last("send_message")
+    # one favourite, so the default choice can name its price
+    assert _button_texts(asked["reply_markup"])[0] == "Same as theatre default (up to ₹100)"
+    await botmod.on_watch_price(
+        callback_update(bot, _data_for(asked["reply_markup"], "Same as theatre default")), context
+    )
+    assert store.favourites[0].movie_prices == ()  # no budget of its own
+    assert bot.texts("edit_message_text")[-1] == (
+        "<b>Dune &amp; &lt;Co&gt;</b>: using each theatre's own default budget."
+    )
+    assert poller.checked == [[1]]  # the deferred check still runs
+
+    # an expired question leaves the watch armed and says so, and a malformed index is refused
+    for data in (f"{CB_WATCH_PRICE}:deadbeef:1", f"{CB_WATCH_PRICE}:deadbeef:x"):
+        await botmod.on_watch_price(callback_update(bot, data), context)
+        assert bot.texts("edit_message_text")[-1] == botmod.WATCH_PRICE_EXPIRED_TEXT
+    assert poller.checked == [[1]]  # and checks nothing again
 
 
 async def test_watch_pick_after_alert_sends_nothing_extra():
@@ -1265,10 +1347,15 @@ async def test_watch_pick_offers_movie_budget_at_a_theatre():
     _, context, bot = make_env(store=store, poller=FakePoller())
     token = put_pending(context.chat_data, CB_WATCH, [MOVIE], provider="bookmyshow", city=CITY)
     await botmod.on_watch_pick(callback_update(bot, encode_callback(CB_WATCH, token, 0)), context)
+    # answer the budget question with "keep each theatre's default", leaving no per-movie budget
+    asked = bot.last("send_message")
+    await botmod.on_watch_price(
+        callback_update(bot, _data_for(asked["reply_markup"], "Use each theatre's default")), context
+    )
     sent = bot.last("send_message")
     assert sent["text"] == watch_confirmation(MOVIE.title, CITY, store.favourites, MOVIE.id)
     [[button]] = sent["reply_markup"].inline_keyboard
-    assert button.text == "₹ Set budget for this movie"
+    assert button.text == "₹ Different budget per theatre"
     assert button.callback_data.startswith(f"{CB_MOVIE_BUDGET}:") and MOVIE.id not in button.callback_data
 
     await botmod.on_movie_budget(callback_update(bot, button.callback_data), context)
@@ -1353,6 +1440,9 @@ async def press(context, bot, data, chat_id=CHAT_ID) -> bool:
         botmod.CB_COMMANDS: botmod.on_commands_button,
         botmod.CB_SETTINGS: botmod.on_settings_button,
         botmod.CB_ACCESS_REQUEST: botmod.on_access_request,
+        botmod.CB_RULE: botmod.on_rule,
+        botmod.CB_QUIET: botmod.on_quiet_button,
+        botmod.CB_WATCH_PRICE: botmod.on_watch_price,
     }
     handler = handlers.get(data.split(":", 1)[0])
     if handler is not None:
@@ -1687,7 +1777,9 @@ async def test_commands_toggles_reset_and_reset_all():
     assert len(rows) == len(access.USER_COMMANDS) + 1
     assert [b.text for b in rows[1]] == ["2. Hide", "🔒 Admin only", "Reset"]
     help_row = rows[[s.name for s in access.USER_COMMANDS].index("help")]
-    assert [b.text for b in help_row] == ["10. Reset"]  # help can't be hidden or restricted
+    # help can't be hidden or restricted, so it only gets a Reset button
+    help_index = [s.name for s in access.USER_COMMANDS].index("help")
+    assert [b.text for b in help_row] == [f"{help_index + 1}. Reset"]
     assert [b.text for b in rows[-1]] == ["Reset all"]
     assert "/rename" in sent["text"] and "/describe" in sent["text"]
 
@@ -1940,3 +2032,169 @@ def test_data_dir_for(tmp_path):
     assert botmod.data_dir_for(":memory:") is None
     assert botmod.data_dir_for("") is None
     assert botmod.data_dir_for(str(tmp_path / "moviebot.db")) == str(tmp_path)
+
+
+# --- screen-format filter UI --------------------------------------------------------------------
+
+
+def test_format_menu_marks_and_encodes():
+    text, markup = format_menu("tok", 0, FavouriteTheatre(MIRAJ))
+    assert "Which screen formats at this theatre?" in text and "ATMOS also covers" in text
+    assert _button_texts(markup) == [
+        "✓ Any format", "IMAX", "ATMOS", "4DX", "LASER", "GOLD", "← Back"]
+    assert _datas(markup) == [
+        f"r:tok:0:sf:{i}" for i in range(len(FORMAT_CHOICES))] + ["r:tok:0:b"]
+
+    # the chosen ones are ticked, and "Any format" no longer is
+    _, markup = format_menu("tok", 0, FavouriteTheatre(MIRAJ, formats=("IMAX", "GOLD")))
+    labels = _button_texts(markup)
+    assert labels[0] == "Any format" and "✓ IMAX" in labels and "✓ GOLD" in labels
+    assert sum(t.startswith("✓") for t in labels) == 2
+
+
+async def test_format_toggle_round_trip():
+    """Multi-select: a tap toggles one format and stays in the menu."""
+    store, context, bot, tap = _budget_env()
+    await botmod.cmd_theatres(command_update(bot), context)
+    menu = await tap("1. 🎬 Format", "send_message")
+    assert "Which screen formats" in menu["text"]
+
+    after = await tap("IMAX")
+    assert store.favourites[0].formats == ("IMAX",)
+    assert "✓ IMAX" in _button_texts(after["reply_markup"])  # still in the menu
+    assert "Which screen formats" in after["text"]
+
+    # a second format adds to the first, in menu order
+    after = await tap("GOLD")
+    assert store.favourites[0].formats == ("IMAX", "GOLD")
+    # tapping it again turns it off
+    after = await tap("✓ GOLD")
+    assert store.favourites[0].formats == ("IMAX",)
+    # "Any format" clears everything
+    after = await tap("Any format")
+    assert store.favourites[0].formats == ()
+    assert _button_texts(after["reply_markup"])[0] == "✓ Any format"
+
+    # ← Back returns to /theatres
+    back = await tap("← Back")
+    assert "<b>Your theatres in Bengaluru</b>" in back["text"]
+
+
+async def test_format_menu_on_a_removed_favourite():
+    store, context, bot, tap = _budget_env()
+    await botmod.cmd_theatres(command_update(bot), context)
+    await tap("1. 🎬 Format", "send_message")
+    data = _data_for(bot.last("edit_message_text")["reply_markup"], "IMAX")
+    store.favourites = []
+    await botmod.on_rule(callback_update(bot, data), context)
+    assert bot.last("edit_message_text")["text"].startswith(
+        "<b>Miraj Cinemas: SRK Mall</b> is no longer one of your theatres.")
+
+
+def test_theatres_list_shows_the_format_rule():
+    fav = FavouriteTheatre(MIRAJ, max_price=200, formats=("IMAX",))
+    assert "1. Miraj Cinemas: SRK Mall: IMAX · up to ₹200 · when bookings open" in (
+        theatres_list_text(CITY, [fav], {}))
+
+
+# --- quiet hours UI -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("args", "expected"), [
+    (["22:00", "08:00"], (1320, 480)),
+    (["2200", "0800"], (1320, 480)),
+    (["22:00-08:00"], (1320, 480)),
+    (["22:00", "to", "08:00"], (1320, 480)),
+    (["9:30", "17:00"], (570, 1020)),
+    (["25:00", "08:00"], None),
+    (["22:00", "60:99"], None),
+    (["bogus"], None),
+    (["22:00"], None),
+    ([], None),
+])
+def test_parse_quiet_args(args, expected):
+    assert parse_quiet_args(args) == expected
+
+
+def test_quiet_labels():
+    assert quiet_time_label(1320) == "10:00 PM"
+    assert quiet_time_label(0) == "12:00 AM" and quiet_time_label(720) == "12:00 PM"
+    assert quiet_time_label(570) == "9:30 AM"
+    assert quiet_window_label((1320, 480)) == "10:00 PM to 8:00 AM"
+    assert quiet_window_label(None) == "off"
+
+
+async def test_quiet_command_shows_sets_and_clears():
+    store = FakeStore()
+    _, context, bot = make_env(store=store)
+
+    await botmod.cmd_quiet(command_update(bot), context)
+    shown = bot.last("send_message")
+    assert "Now: off." in shown["text"] and "never held" in shown["text"]
+    assert _button_texts(shown["reply_markup"]) == [
+        "✓ Off", "10 PM – 8 AM", "11 PM – 7 AM", "Midnight – 6 AM"]
+
+    context.args = ["22:00", "08:00"]
+    await botmod.cmd_quiet(command_update(bot), context)
+    assert store.quiet[CHAT_ID] == (1320, 480)
+    assert "Quiet hours set: 10:00 PM to 8:00 AM" in bot.texts()[-1]
+
+    context.args = []
+    await botmod.cmd_quiet(command_update(bot), context)
+    assert "Now: 10:00 PM to 8:00 AM (Indian time)." in bot.texts()[-1]
+
+    context.args = ["off"]
+    await botmod.cmd_quiet(command_update(bot), context)
+    assert CHAT_ID not in store.quiet
+    assert "Quiet hours are off." in bot.texts()[-1]
+
+
+async def test_quiet_command_rejects_bad_input():
+    store = FakeStore()
+    _, context, bot = make_env(store=store)
+    for args in (["25:00", "08:00"], ["nonsense"], ["22:00"]):
+        context.args = args
+        await botmod.cmd_quiet(command_update(bot), context)
+        assert "Use /quiet" in bot.texts()[-1], args
+        assert CHAT_ID not in store.quiet
+    # a window that starts and ends at the same minute gets the store's own message
+    context.args = ["08:00", "08:00"]
+    await botmod.cmd_quiet(command_update(bot), context)
+    assert "same minute" in bot.texts()[-1] and CHAT_ID not in store.quiet
+
+
+async def test_quiet_preset_buttons():
+    store = FakeStore()
+    _, context, bot = make_env(store=store)
+    await botmod.cmd_quiet(command_update(bot), context)
+    data = _data_for(bot.last("send_message")["reply_markup"], "10 PM")
+
+    await botmod.on_quiet_button(callback_update(bot, data), context)
+    assert store.quiet[CHAT_ID] == (1320, 480)
+    edited = bot.last("edit_message_text")
+    assert "Quiet hours set: 10:00 PM to 8:00 AM" in edited["text"]
+    assert "✓ 10 PM – 8 AM" in _button_texts(edited["reply_markup"])
+
+    off = _data_for(edited["reply_markup"], "Off")
+    await botmod.on_quiet_button(callback_update(bot, off), context)
+    assert CHAT_ID not in store.quiet
+    assert "Quiet hours are off." in bot.last("edit_message_text")["text"]
+
+    # a malformed or out-of-range index is refused, leaving the setting alone
+    store.quiet[CHAT_ID] = (1320, 480)
+    for bad in (f"{CB_QUIET}:9", f"{CB_QUIET}:x", CB_QUIET):
+        await botmod.on_quiet_button(callback_update(bot, bad), context)
+        assert bot.last("edit_message_text")["text"] == botmod.STALE_BUTTON_TEXT
+        assert store.quiet[CHAT_ID] == (1320, 480)
+
+
+async def test_quiet_is_a_normal_user_command():
+    """It routes through gate/dispatch and the admin can restrict it like any other."""
+    store = FakeStore()
+    state, context, bot = make_env(store=store)
+    assert await send(context, bot, "/quiet 23:00 07:00") is True
+    assert store.quiet[CHAT_ID] == (1380, 420)
+    assert access.callback_command(f"{CB_QUIET}:1") == "quiet"
+    restricted = {"quiet": CommandOverride("quiet", admin_only=True)}
+    assert not access.callback_allowed(f"{CB_QUIET}:1", restricted, is_admin=False)
+    assert access.callback_allowed(f"{CB_QUIET}:1", restricted, is_admin=True)

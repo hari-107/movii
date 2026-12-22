@@ -51,7 +51,20 @@ from urllib.parse import urlsplit
 from curl_cffi.curl import CurlError
 from curl_cffi.requests import AsyncSession
 
-from moviebot.models import BookingStatus, City, CityMovies, Movie, PriceBand, Show, Theatre, VenueShows
+from moviebot.models import (
+    AVAILABILITY_ALMOST_FULL,
+    AVAILABILITY_AVAILABLE,
+    AVAILABILITY_FILLING_FAST,
+    AVAILABILITY_SOLD_OUT,
+    BookingStatus,
+    City,
+    CityMovies,
+    Movie,
+    PriceBand,
+    Show,
+    Theatre,
+    VenueShows,
+)
 from moviebot.providers.base import Provider, ProviderBlocked, ProviderError
 
 log = logging.getLogger(__name__)
@@ -99,6 +112,15 @@ IST = timezone(timedelta(hours=5, minutes=30), "IST")
 # 2 Filling Fast, 3 Available. Any other value counts as bookable (and is logged once),
 # so a new code can't suppress an alert.
 AVAIL_STATUS = {"0": False, "1": True, "2": True, "3": True}
+# The same legend, kept at full granularity for the "filling fast" hint in alerts. Only
+# `available` above gates an alert; this is presentation only, so an unknown code maps to
+# None (no hint) rather than guessing.
+AVAIL_DETAIL = {
+    "0": AVAILABILITY_SOLD_OUT,
+    "1": AVAILABILITY_ALMOST_FULL,
+    "2": AVAILABILITY_FILLING_FAST,
+    "3": AVAILABILITY_AVAILABLE,
+}
 _warned_avail: set[str] = set()
 
 # Old/common names -> the name BookMyShow uses. The regions data already carries some
@@ -502,15 +524,25 @@ def parse_price_chips(body: Any) -> dict[str, PriceBand]:
     return {fid: band for fid, band in found.items() if band is not None}
 
 
+def _avail_key(status: Any) -> str:
+    return str(status).strip()[:20] if status is not None else "<missing>"
+
+
 def _available(status: Any) -> bool:
     """availStatus -> not sold out. Unknown values count as available, logged once each."""
-    key = str(status).strip()[:20] if status is not None else "<missing>"
+    key = _avail_key(status)
     if key in AVAIL_STATUS:
         return AVAIL_STATUS[key]
     if key not in _warned_avail:
         _warned_avail.add(key)
         log.warning("BookMyShow: unknown showtime availStatus %r, treating it as available", key)
     return True
+
+
+def _availability(status: Any) -> str | None:
+    """availStatus -> one of the AVAILABILITY_* values, or None when the site didn't say or
+    sent a code this doesn't know. Presentation only: `available` gates the alert."""
+    return AVAIL_DETAIL.get(_avail_key(status))
 
 
 def parse_show(
@@ -545,6 +577,7 @@ def parse_show(
         screen=screen or None,
         booking_closes=_ist_iso(extra.get("cutOffDateTime")),
         url=url_for_date(date_code) if url_for_date else None,
+        availability=_availability(extra.get("availStatus")),
     )
 
 

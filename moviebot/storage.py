@@ -9,6 +9,7 @@ from pathlib import Path
 
 from moviebot.access import USER_STATUSES
 from moviebot.models import (
+    SCREEN_FORMATS,
     City, CommandOverride, FavouriteTheatre, Movie, Target, Theatre, UserRecord, Watch,
 )
 
@@ -150,9 +151,26 @@ FROM (
 GROUP BY chat_id
 """
 
+# Schema v6: per-favourite screen-format filter (NULL = any format, the v5 behaviour), and
+# per-user quiet hours. Quiet hours are stored as minutes from midnight in the provider's
+# local time; start > end means the window crosses midnight, and NULL means no quiet hours.
+# A row in user_prefs is created on demand, so a chat without one simply has no preferences.
+_SCHEMA_V6 = """
+ALTER TABLE favourite_theatres ADD COLUMN formats TEXT;
+
+CREATE TABLE IF NOT EXISTS user_prefs (
+    chat_id      INTEGER PRIMARY KEY,
+    quiet_start  INTEGER,
+    quiet_end    INTEGER,
+    updated_at   TEXT    NOT NULL
+)
+"""
+
 # _MIGRATIONS[i] takes the DB from user_version i to i + 1. Append new steps; never edit old ones.
-_MIGRATIONS: tuple[str, ...] = (_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5)
-SCHEMA_VERSION = 5
+_MIGRATIONS: tuple[str, ...] = (
+    _SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6,
+)
+SCHEMA_VERSION = 6
 assert len(_MIGRATIONS) == SCHEMA_VERSION
 
 _WATCH_COLS = (
@@ -163,6 +181,21 @@ _WATCH_COLS = (
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _encode_formats(formats: Collection[str]) -> str | None:
+    """Screen formats -> the stored string. None (no filter) when nothing is recognised, so a
+    row never holds a value show_matches would ignore anyway."""
+    kept = [f for f in SCREEN_FORMATS if f in {str(x).strip().upper() for x in formats}]
+    return ",".join(kept) or None
+
+
+def _decode_formats(value: str | None) -> tuple[str, ...]:
+    """The stored string -> screen formats, in menu order, unknown tokens dropped."""
+    if not value:
+        return ()
+    stored = {part.strip().upper() for part in value.split(",")}
+    return tuple(f for f in SCREEN_FORMATS if f in stored)
 
 
 # active_watches is a correlated subquery, so one SELECT returns every user with its count.
@@ -434,7 +467,7 @@ class Store:
         """Like list_favourite_theatres, but with each favourite's alert rule."""
         key = (chat_id, provider, city_code)
         rows = self._conn.execute(
-            "SELECT theatre_code, theatre_name, max_price, before_show_minutes"
+            "SELECT theatre_code, theatre_name, max_price, before_show_minutes, formats"
             " FROM favourite_theatres"
             " WHERE chat_id = ? AND provider = ? AND city_code = ?"
             " ORDER BY created_at ASC, rowid ASC",
@@ -458,9 +491,20 @@ class Store:
                 max_price=r["max_price"],
                 before_show_minutes=r["before_show_minutes"],
                 movie_prices=tuple(prices.get(r["theatre_code"], ())),
+                formats=_decode_formats(r["formats"]),
             )
             for r in rows
         ]
+
+    def set_favourite_formats(
+        self, chat_id: int, provider: str, city_code: str, theatre_code: str,
+        formats: Collection[str],
+    ) -> bool:
+        """Set or clear (empty) the screen-format filter. False if no such favourite.
+        Formats outside models.SCREEN_FORMATS are dropped rather than stored."""
+        return self._set_favourite_rule(
+            "formats", _encode_formats(formats), chat_id, provider, city_code, theatre_code
+        )
 
     def set_favourite_max_price(
         self, chat_id: int, provider: str, city_code: str, theatre_code: str, max_price: int | None
@@ -485,11 +529,11 @@ class Store:
         )
 
     def _set_favourite_rule(
-        self, column: str, value: int | None,
+        self, column: str, value: int | str | None,
         chat_id: int, provider: str, city_code: str, theatre_code: str,
     ) -> bool:
-        # `column` is one of two literals from the setters above, never user input.
-        assert column in ("max_price", "before_show_minutes")
+        # `column` is one of three literals from the setters above, never user input.
+        assert column in ("max_price", "before_show_minutes", "formats")
         cur = self._conn.execute(
             f"UPDATE favourite_theatres SET {column} = ?"
             " WHERE chat_id = ? AND provider = ? AND city_code = ? AND theatre_code = ?",
@@ -639,6 +683,40 @@ class Store:
         """Set requested_at (ISO-8601 UTC, default now). No-op if the chat has no row."""
         self._conn.execute(
             "UPDATE users SET requested_at = ? WHERE chat_id = ?", (when or _now(), chat_id)
+        )
+
+    # --- per-user preferences (schema v6) ---------------------------------------------------
+    # Quiet hours, as minutes from midnight in the provider's local time (IST): alerts about
+    # bookings opening are held until the window ends. start > end crosses midnight
+    # (22:00-08:00 is (1320, 480)). A chat with no row has no quiet hours.
+    def get_quiet_hours(self, chat_id: int) -> tuple[int, int] | None:
+        """(start, end) in minutes from midnight, or None when this chat has no quiet hours."""
+        row = self._conn.execute(
+            "SELECT quiet_start, quiet_end FROM user_prefs WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+        if row is None or row["quiet_start"] is None or row["quiet_end"] is None:
+            return None
+        return row["quiet_start"], row["quiet_end"]
+
+    def set_quiet_hours(self, chat_id: int, window: tuple[int, int] | None) -> None:
+        """Set or clear (None) this chat's quiet hours. Raises ValueError unless both values
+        are minutes from midnight (0-1439) and differ: equal values would be either an empty
+        or an all-day window, and an all-day window would silence every alert forever."""
+        start: int | None = None
+        end: int | None = None
+        if window is not None:
+            start, end = window
+            if not (0 <= start <= 1439 and 0 <= end <= 1439):
+                raise ValueError("quiet hours must be minutes from midnight (0-1439)")
+            if start == end:
+                raise ValueError("quiet hours must not start and end at the same minute")
+        self._conn.execute(
+            "INSERT INTO user_prefs (chat_id, quiet_start, quiet_end, updated_at)"
+            " VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (chat_id) DO UPDATE SET"
+            " quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end,"
+            " updated_at = excluded.updated_at",
+            (chat_id, start, end, _now()),
         )
 
     # --- admin settings (schema v5) ---------------------------------------------------------
